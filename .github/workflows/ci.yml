@@ -50,11 +50,19 @@ jobs:
       - name: Build pinned FreeSched 16 KiB AAR
         run: ./scripts/build-freesched-aar.sh
 
-      - name: Run unit tests & assembleDebug
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+      - name: Run unit tests, assembleDebug & bundleDebug (with :models_pack)
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug bundleDebug
 
       - name: Verify zero platform permissions in merged manifest & APK
         run: ./scripts/check-zero-permissions.sh app/build/outputs/apk/debug/app-debug.apk
 
       - name: Verify 16 KiB PT_LOAD 0x4000 & zipalign -P 16 on APK
         run: ./scripts/check-16k-alignment.sh app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify INT8 model packs in AAB (:models_pack) and debug APK
+        run: |
+          set -euo pipefail
+          unzip -l app/build/outputs/bundle/debug/app-debug.aab | grep -q "models_pack/assets/recall_models/dual_tower_int8.rcl1"
+          unzip -l app/build/outputs/bundle/debug/app-debug.aab | grep -q "models_pack/assets/recall_models/ocr_glyphs_int8.rcl1"
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q "recall_models/dual_tower_int8.rcl1"
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q "recall_models/ocr_glyphs_int8.rcl1"

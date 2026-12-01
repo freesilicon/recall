@@ -314,7 +314,7 @@ private fun EditorialHardwareCard(snapshot: HardwareTelemetrySnapshot) {
                 MetricTile(
                     label = "vs cpu",
                     value = snapshot.speedupVsCpu?.let { String.format(Locale.US, "%.2fx", it) } ?: "—",
-                    unit = if (snapshot.speedupVsCpu != null) "baseline" else "pending",
+                    unit = if (snapshot.speedupVsCpu != null) "baseline" else "fallback",
                     accent = snapshot.speedupVsCpu != null,
                     modifier = Modifier.weight(1f),
                 )

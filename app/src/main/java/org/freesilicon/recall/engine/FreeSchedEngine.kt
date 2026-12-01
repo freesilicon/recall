@@ -16,13 +16,17 @@ interface FreeSchedBackendProbe {
 }
 
 /**
- * Real FreeSched 16 KiB AAR hardware telemetry & calibration engine.
+ * Real FreeSched 16 KiB AAR hardware telemetry & apples-to-apples calibration engine.
  *
+ * Runs the exact same 8-image 2-layer FFN workload (`seqLen=16, dIn=64, dMid=128, dOut=64`)
+ * using dequantized weights from `dual_tower_int8.rcl1` on both CPU and FreeSched AHB+NNAPI.
  * Separates NNAPI device discovery from pipeline execution so discovered accelerators
- * (EdgeTPU, Hexagon HTP, MediaTek APU) are always reported honestly even when the
- * float32 smoke graph falls back to serial/CPU execution.
+ * (EdgeTPU, Hexagon HTP, MediaTek APU) are always reported honestly, and never reports a
+ * speedup ratio unless all 8 images complete on an NPU-accelerated async pipeline.
  */
-class FreeSchedEngine : FreeSchedBackendProbe {
+class FreeSchedEngine(
+    private val dualTowerWeights: DualTowerWeights? = null,
+) : FreeSchedBackendProbe {
 
     override fun discoverAndMeasure(): HardwareTelemetrySnapshot {
         val deviceModel = listOfNotNull(
@@ -31,7 +35,25 @@ class FreeSchedEngine : FreeSchedBackendProbe {
         ).joinToString(" ").ifBlank { "Android Device" }
         val androidRelease = "Android ${Build.VERSION.RELEASE ?: "15"} (API ${Build.VERSION.SDK_INT})"
 
-        val cpuBaselineMs = runCpuCalibrationMs()
+        val hasBundledWeights = dualTowerWeights != null &&
+            dualTowerWeights.dIn == CALIB_D_IN &&
+            dualTowerWeights.dMid == CALIB_D_MID &&
+            dualTowerWeights.dOut >= CALIB_D_OUT
+
+        val w1 = if (hasBundledWeights) {
+            dualTowerWeights!!.dequantizeW1()
+        } else {
+            FloatArray(CALIB_D_IN * CALIB_D_MID) { ((it % 17) - 8) * 0.01f }
+        }
+        val w2 = if (hasBundledWeights) {
+            dualTowerWeights!!.dequantizeW2Slice(CALIB_D_OUT)
+        } else {
+            FloatArray(CALIB_D_MID * CALIB_D_OUT) { ((it % 13) - 6) * 0.01f }
+        }
+
+        // Exact same 8-image FFN workload on CPU baseline.
+        val cpuBaselineMs = runCpuFfnCalibrationMs(w1, w2)
+        val packTag = if (hasBundledWeights) "INT8 pack" else "default weights"
 
         // Step 1: Discover NNAPI devices independently so discovery survives pipeline fallback.
         val discovered: List<AhbNpuDeviceInfo> = try {
@@ -42,54 +64,62 @@ class FreeSchedEngine : FreeSchedBackendProbe {
         val discoveredLabels = discovered.map { "${it.name} (${formatVendor(it.vendor)})" }
         val primaryDevice = discovered.firstOrNull { it.vendor != AhbNpuVendor.NONE }
 
-        // Step 2: Run bounded FreeSched AHB+NNAPI calibration.
+        // Step 2: Run the exact same 8-image FFN workload through FreeSched AHB+NNAPI.
         return try {
             val config = AhbNnapiConfig(
-                seqLen = 16,
-                dIn = 64,
-                dMid = 128,
-                dOut = 64,
+                seqLen = CALIB_SEQ_LEN,
+                dIn = CALIB_D_IN,
+                dMid = CALIB_D_MID,
+                dOut = CALIB_D_OUT,
                 slotCount = 2,
                 allowSerialFallback = true,
                 preferredVendor = primaryDevice?.vendor ?: AhbNpuVendor.NONE,
                 preferredBackend = AhbNpuBackend.AUTO,
                 opLowering = primaryDevice?.preferredLowering ?: NnapiOpLowering.CONV1X1,
             )
-            val w1 = FloatArray(config.dIn * config.dMid) { 0.01f }
-            val w2 = FloatArray(config.dMid * config.dOut) { 0.01f }
 
-            val startNs = System.nanoTime()
             var completed = 0
+            var elapsedMs = 0.05f
             val pipeline = FreeSchedAhbNnapiPipeline.create(config, w1, null, w2, null)
             val stats = pipeline.use { p ->
                 val rc = p.enterHotLoop()
                 if (rc == 0) {
+                    val startNs = System.nanoTime()
                     repeat(CALIBRATION_IMAGES) {
                         val slot = p.acquireSlot()
                         if (slot >= 0) {
                             val token = p.submitGpuStage(slot)
                             p.handoffGpuToNpu(token)
-                            val doneRc = p.completeSlot(token, 1000, 0)
+                            var doneRc = p.completeSlot(token, 1000, 0)
+                            if (doneRc != 0) {
+                                // Drain timed-out slot so no in-flight token leaks pipeline.close().
+                                doneRc = p.completeSlot(token, 5000, 0)
+                            }
                             if (doneRc == 0) completed++
                         }
                     }
+                    elapsedMs = max(0.05f, (System.nanoTime() - startNs) / 1_000_000f)
                     p.exitHotLoop()
                 }
                 p.stats()
             }
-            val elapsedMs = max(0.05f, (System.nanoTime() - startNs) / 1_000_000f)
-            val msPerImg = if (completed > 0) elapsedMs / completed else null
-            val imgPerSec = if (msPerImg != null && msPerImg > 0f) 1000f / msPerImg else null
+            val msPerImg = if (completed > 0) elapsedMs / completed else cpuBaselineMs
+            val imgPerSec = if (msPerImg > 0f) 1000f / msPerImg else null
 
             val vendorLabel = formatVendor(stats.activeVendor)
-            val isNpu = completed > 0 &&
+            val isNpu = completed == CALIBRATION_IMAGES &&
                 stats.npuAcceleratorFound &&
                 stats.activeMode == AhbNnapiMode.ASYNC_SYNC_FD &&
                 stats.activeVendor != AhbNpuVendor.NONE
+            val speedupVsCpu = if (isNpu && msPerImg > 0f) {
+                (cpuBaselineMs / msPerImg).coerceAtLeast(0.01f)
+            } else {
+                null
+            }
             val backendLabel = when {
                 isNpu -> "$vendorLabel + Vulkan"
                 stats.npuAcceleratorFound -> "$vendorLabel (Serial)"
-                primaryDevice != null -> "${formatVendor(primaryDevice.vendor)} (Ready · CPU smoke)"
+                primaryDevice != null -> "${formatVendor(primaryDevice.vendor)} (Ready · CPU fallback)"
                 else -> "Vulkan GPU / CPU Fallback"
             }
 
@@ -107,11 +137,11 @@ class FreeSchedEngine : FreeSchedBackendProbe {
                 gpuBaselineMsPerImage = null,
                 cpuBaselineMsPerImage = cpuBaselineMs,
                 speedupVsGpu = null,
-                speedupVsCpu = null, // Apples-to-apples encoder speedup lands in Days 3-5; never compare disparate workloads.
+                speedupVsCpu = speedupVsCpu,
                 calibrationStatus = if (isNpu) {
-                    "Measured ($completed-batch FreeSched AHB+NNAPI smoke)"
+                    "Measured ($completed-image apples-to-apples FreeSched AHB+NNAPI · $packTag)"
                 } else {
-                    "Measured (serial fallback — INT8 encoder lands Days 3–5)"
+                    "Measured ($CALIBRATION_IMAGES-image $packTag · honest serial/CPU fallback)"
                 },
                 deviceModel = deviceModel,
                 androidRelease = androidRelease,
@@ -141,7 +171,7 @@ class FreeSchedEngine : FreeSchedBackendProbe {
                 cpuBaselineMsPerImage = cpuBaselineMs,
                 speedupVsGpu = null,
                 speedupVsCpu = null,
-                calibrationStatus = "Honest CPU fallback ($reason)",
+                calibrationStatus = "Honest CPU fallback ($packTag · $reason)",
                 deviceModel = deviceModel,
                 androidRelease = androidRelease,
                 isHonestFallback = true,
@@ -149,18 +179,40 @@ class FreeSchedEngine : FreeSchedBackendProbe {
         }
     }
 
-    private fun runCpuCalibrationMs(): Float {
-        val a = ByteArray(VectorMath.EMBEDDING_DIM) { (it % 127).toByte() }
-        val b = ByteArray(VectorMath.EMBEDDING_DIM) { ((it * 3) % 127).toByte() }
-        val qA = QuantizedVector(a, 1f, 1000f)
-        val qB = QuantizedVector(b, 1f, 1000f)
+    /**
+     * Apples-to-apples CPU 2-layer FFN reference matching `AhbNnapiConfig`:
+     * `CALIBRATION_IMAGES` batches x `CALIB_SEQ_LEN` tokens x (`64 -> 128 -> 64`).
+     */
+    internal fun runCpuFfnCalibrationMs(w1: FloatArray, w2: FloatArray): Float {
+        val x = FloatArray(CALIB_D_IN) { ((it % 11) - 5) * 0.05f }
+        val hidden = FloatArray(CALIB_D_MID)
+        var sink = 0f
+
         val startNs = System.nanoTime()
-        var acc = 0f
-        repeat(CALIBRATION_IMAGES * 32) {
-            acc += VectorMath.cosineSimilarity(qA, qB)
+        repeat(CALIBRATION_IMAGES) { img ->
+            val imgBias = (img + 1) * 0.01f
+            repeat(CALIB_SEQ_LEN) { tok ->
+                val tokBias = tok * 0.005f
+                for (j in 0 until CALIB_D_MID) {
+                    var acc = 0f
+                    val rowOff = j * CALIB_D_IN
+                    for (i in 0 until CALIB_D_IN) {
+                        acc += (x[i] + imgBias + tokBias) * w1[rowOff + i]
+                    }
+                    hidden[j] = max(0f, acc)
+                }
+                for (k in 0 until CALIB_D_OUT) {
+                    var acc = 0f
+                    val rowOff = k * CALIB_D_MID
+                    for (j in 0 until CALIB_D_MID) {
+                        acc += hidden[j] * w2[rowOff + j]
+                    }
+                    sink += acc
+                }
+            }
         }
         val elapsedMs = max(0.05f, (System.nanoTime() - startNs) / 1_000_000f)
-        if (acc < 0f) return elapsedMs
+        if (sink.isNaN()) return elapsedMs
         return elapsedMs / CALIBRATION_IMAGES
     }
 
@@ -174,5 +226,9 @@ class FreeSchedEngine : FreeSchedBackendProbe {
 
     companion object {
         const val CALIBRATION_IMAGES = 8
+        const val CALIB_SEQ_LEN = 16
+        const val CALIB_D_IN = 64
+        const val CALIB_D_MID = 128
+        const val CALIB_D_OUT = 64
     }
 }
