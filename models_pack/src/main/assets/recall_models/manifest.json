@@ -1,0 +1,23 @@
+{
+  "pack": "models_pack",
+  "delivery": "install-time",
+  "format": "RCL1",
+  "network_required": false,
+  "models": [
+    {
+      "name": "dual_tower_int8",
+      "file": "dual_tower_int8.rcl1",
+      "d_in": 64,
+      "d_mid": 128,
+      "d_out": 512,
+      "quantization": "int8_symmetric"
+    },
+    {
+      "name": "ocr_glyphs_int8",
+      "file": "ocr_glyphs_int8.rcl1",
+      "grid_w": 8,
+      "grid_h": 12,
+      "quantization": "int8_symmetric"
+    }
+  ]
+}

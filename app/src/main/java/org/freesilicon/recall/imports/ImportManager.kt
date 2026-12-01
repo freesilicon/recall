@@ -230,6 +230,38 @@ class ImportManager(
         File(paths.thumbnailPath).delete()
     }
 
+    /**
+     * Re-indexes any PENDING screenshots (for example after an encoder schema upgrade)
+     * from their app-private stored images while honoring `import_generation` delete fencing.
+     */
+    suspend fun reindexPendingScreenshots(): Int = withContext(ioDispatcher) {
+        val pending = database.getPendingScreenshots()
+        var reindexed = 0
+        for (record in pending) {
+            val imageFile = File(record.localImagePath)
+            if (!imageFile.exists()) continue
+            try {
+                val decoded = decodeSampledBitmap(imageFile, maxDim = 960)
+                val ocrResult = ocrExtractor.extract(decoded, record.displayName)
+                val vector = encoder.encodeImageAndText(decoded, ocrResult.fullText, record.displayName)
+                decoded?.recycle()
+                if (database.commitIndexResult(
+                        screenshotId = record.id,
+                        expectedGeneration = record.importGeneration,
+                        ocrText = ocrResult.fullText,
+                        ocrBoxes = ocrResult.boxes,
+                        quantizedVector = vector,
+                    )
+                ) {
+                    reindexed++
+                }
+            } catch (_: Throwable) {
+                database.markFailed(record.id, record.importGeneration)
+            }
+        }
+        reindexed
+    }
+
     private fun resolveDisplayName(resolver: ContentResolver, uri: Uri): String? {
         if (uri.scheme == ContentResolver.SCHEME_FILE) {
             return uri.lastPathSegment

@@ -15,11 +15,12 @@ Recall (`org.freesilicon.recall`) indexes and searches your screenshots locally 
 ## Architecture
 
 1. **Import & Dedupe (`ImportManager`, `Sha256Hasher`)** — Streams incoming URIs through SHA-256 deduplication and reserves a monotonic `import_generation` in SQLite.
-2. **FreeSched Hardware Telemetry (`FreeSchedEngine`)** — Discovers NNAPI accelerators (`google-edgetpu`, `qti-htp`/`qti-dsp`, `mtk-neuron`/`mtk-mdla`) via `freesilicon/freesched` and reports honest active-backend telemetry (falling back to Vulkan GPU / CPU without faking NPU acceleration).
-3. **Hybrid Store (`RecallDatabase`)** — Combines SQLite `fts5` (`bm25`) lexical search with quantized 512-d INT8 cosine similarity and normalized OCR bounding boxes.
-4. **3-Screen Jetpack Compose UI** —
+2. **Bundled INT8 Encoders & Zero-Permission OCR (`Int8DualTowerEncoder`, `BitmapOcrExtractor`, `:models_pack`)** — Play Asset Delivery install-time pack (`dual_tower_int8.rcl1` + `ocr_glyphs_int8.rcl1`, deterministically generated at build time by `scripts/export-int8-models.py`) provides 512-d INT8 dual-tower embeddings and light/dark-aware on-device OCR with normalized bounding boxes.
+3. **FreeSched Hardware Telemetry & 8-Image Calibration (`FreeSchedEngine`)** — Discovers NNAPI accelerators (`google-edgetpu`, `qti-htp`/`qti-dsp`, `mtk-neuron`/`mtk-mdla`) via `freesilicon/freesched` and runs an apples-to-apples 8-image 2-layer FFN calibration (`64 -> 128 -> 64`) on CPU vs FreeSched AHB+NNAPI without faking NPU speedup on fallback.
+4. **Hybrid Store (`RecallDatabase`)** — Combines SQLite `fts5` (`bm25`) lexical search with quantized 512-d INT8 cosine similarity and normalized OCR bounding boxes.
+5. **3-Screen Jetpack Compose UI** —
    - **Search Home:** Instant semantic + OCR search, matched snippet pills, masonry grid, and `+ Import` sheet.
-   - **Indexing & Benchmark Card:** Live batch telemetry + 1-tap dark-mode PNG **Hardware Card** exporter (zero personal screenshots included).
+   - **Indexing & Benchmark Card:** Live batch telemetry, 8-image calibration comparison, and 1-tap PNG **Hardware Card** exporter (zero personal screenshots included).
    - **Result Detail & Crop Jump:** Pinch/pan zoom focused on matched OCR bounding boxes, `Copy`, `Share`, `Redact` (v1.1 hook), and atomic `Delete`.
 
 ## Build & Verify
@@ -28,8 +29,8 @@ Recall (`org.freesilicon.recall`) indexes and searches your screenshots locally 
 # 1. Sync pinned freesilicon/freesched (c795eed1) & build its 16 KiB arm64-v8a AAR
 ./scripts/build-freesched-aar.sh
 
-# 2. Run JVM + Robolectric unit tests & assemble debug APK
-./gradlew testDebugUnitTest assembleDebug
+# 2. Run JVM + Robolectric unit tests, assemble debug APK & Play Asset Delivery AAB
+./gradlew testDebugUnitTest assembleDebug bundleDebug
 
 # 3. Verify zero platform permissions, 16 KiB ELF alignment, and clean-room boundaries
 ./scripts/check-zero-permissions.sh

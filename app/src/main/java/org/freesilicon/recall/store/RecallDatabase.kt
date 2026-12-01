@@ -143,7 +143,17 @@ class RecallDatabase(
         return detected
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            // Days 3-5 switched to Int8DualTowerEncoder + BitmapOcrExtractor; drop incompatible
+            // v1 embeddings and mark existing indexed rows INDEXING so they re-index from stored images.
+            db.execSQL("DELETE FROM embeddings")
+            db.execSQL("UPDATE screenshots SET status = '${ScreenshotStatus.INDEXING.name}' WHERE status = '${ScreenshotStatus.INDEXED.name}'")
+        }
+    }
+
+    fun getPendingScreenshots(): List<ScreenshotRecord> =
+        getAllScreenshots().filter { it.status == ScreenshotStatus.INDEXING }
 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
@@ -669,7 +679,7 @@ class RecallDatabase(
 
     companion object {
         private const val DEFAULT_DB_NAME = "recall.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val MODE_0600 = 384 // 0600 octal
     }
 }

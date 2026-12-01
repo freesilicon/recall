@@ -14,9 +14,29 @@ val ensureFreeSchedAar by tasks.registering(Exec::class) {
     commandLine("bash", "scripts/build-freesched-aar.sh")
 }
 
+val exportInt8Models by tasks.registering(Exec::class) {
+    workingDir = rootProject.projectDir
+    commandLine("python3", "scripts/export-int8-models.py")
+    inputs.file(rootProject.file("scripts/export-int8-models.py"))
+    outputs.files(
+        rootProject.file("models_pack/src/main/assets/recall_models/dual_tower_int8.rcl1"),
+        rootProject.file("models_pack/src/main/assets/recall_models/ocr_glyphs_int8.rcl1"),
+    )
+}
+
 android {
     namespace = "org.freesilicon.recall"
     compileSdk = 35
+    assetPacks += listOf(":models_pack")
+
+    sourceSets {
+        getByName("debug") {
+            resources.srcDir(rootProject.file("models_pack/src/main/assets"))
+        }
+        getByName("test") {
+            resources.srcDir(rootProject.file("models_pack/src/main/assets"))
+        }
+    }
 
     defaultConfig {
         applicationId = "org.freesilicon.recall"
@@ -78,7 +98,10 @@ android {
 }
 
 tasks.named("preBuild").configure {
-    dependsOn(ensureFreeSchedAar)
+    dependsOn(ensureFreeSchedAar, exportInt8Models)
+}
+tasks.matching { it.name.contains("AssetPack", ignoreCase = true) }.configureEach {
+    dependsOn(exportInt8Models)
 }
 
 // Fail build if any unexpected uses-permission slips into the merged debug/release manifest.

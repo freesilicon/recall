@@ -17,10 +17,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.freesilicon.recall.card.HardwareCardRenderer
-import org.freesilicon.recall.engine.FilenameSeedOcrExtractor
+import org.freesilicon.recall.engine.BitmapOcrExtractor
 import org.freesilicon.recall.engine.FreeSchedBackendProbe
 import org.freesilicon.recall.engine.FreeSchedEngine
-import org.freesilicon.recall.engine.LocalDeterministicEncoder
+import org.freesilicon.recall.engine.Int8DualTowerEncoder
+import org.freesilicon.recall.engine.ModelPackLoader
+import org.freesilicon.recall.engine.OcrExtractor
 import org.freesilicon.recall.engine.VisionTextEncoder
 import org.freesilicon.recall.imports.ImportManager
 import org.freesilicon.recall.model.HardwareTelemetrySnapshot
@@ -50,10 +52,12 @@ data class RecallUiState(
 class RecallViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = RecallDatabase(application)
-    private val encoder: VisionTextEncoder = LocalDeterministicEncoder()
-    private val ocrExtractor = FilenameSeedOcrExtractor()
+    private val dualTowerWeights = ModelPackLoader.loadDualTower(application)
+    private val ocrGlyphPack = ModelPackLoader.loadOcrGlyphs(application)
+    private val encoder: VisionTextEncoder = Int8DualTowerEncoder(dualTowerWeights)
+    private val ocrExtractor: OcrExtractor = BitmapOcrExtractor(ocrGlyphPack)
     private val importManager = ImportManager(application, database, encoder, ocrExtractor)
-    private val backendProbe: FreeSchedBackendProbe = FreeSchedEngine()
+    private val backendProbe: FreeSchedBackendProbe = FreeSchedEngine(dualTowerWeights)
 
     private val _uiState = MutableStateFlow(RecallUiState())
     val uiState: StateFlow<RecallUiState> = _uiState.asStateFlow()
@@ -61,6 +65,10 @@ class RecallViewModel(application: Application) : AndroidViewModel(application) 
     init {
         refreshSearch()
         runCalibration()
+        viewModelScope.launch {
+            val reindexed = importManager.reindexPendingScreenshots()
+            if (reindexed > 0) refreshSearch()
+        }
     }
 
     fun updateQuery(newQuery: String) {
