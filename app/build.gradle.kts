@@ -1,0 +1,146 @@
+import org.gradle.api.GradleException
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+}
+
+val freeschedAar = layout.projectDirectory.file("libs/freesched-android.aar")
+
+val ensureFreeSchedAar by tasks.registering(Exec::class) {
+    onlyIf { !freeschedAar.asFile.exists() }
+    workingDir = rootProject.projectDir
+    commandLine("bash", "scripts/build-freesched-aar.sh")
+}
+
+android {
+    namespace = "org.freesilicon.recall"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "org.freesilicon.recall"
+        minSdk = 31
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+        debug {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    // 16 KiB page alignment: keep .so uncompressed and page-aligned in APK/AAB.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(ensureFreeSchedAar)
+}
+
+// Fail build if any unexpected uses-permission slips into the merged debug/release manifest.
+afterEvaluate {
+    val forbiddenPermissions = setOf(
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.MANAGE_EXTERNAL_STORAGE",
+        "android.permission.BIND_ACCESSIBILITY_SERVICE",
+        "android.permission.QUERY_ALL_PACKAGES",
+    )
+    tasks.configureEach {
+        if (name.startsWith("process") && name.endsWith("MainManifest")) {
+            doLast {
+                val manifestFile = outputs.files.files
+                    .flatMap { it.walkTopDown().toList() }
+                    .firstOrNull { it.name == "AndroidManifest.xml" }
+                    ?: return@doLast
+                val xml = manifestFile.readText()
+                val matches = Regex("""<uses-permission[^>]*android:name="([^"]+)"""")
+                    .findAll(xml)
+                    .map { it.groupValues[1] }
+                    .toList()
+                val blocked = matches.filter {
+                    it in forbiddenPermissions || !it.endsWith(".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+                }
+                if (blocked.isNotEmpty()) {
+                    throw GradleException(
+                        "Recall zero-permission policy violated in ${manifestFile.path}: $blocked"
+                    )
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    implementation(files("libs/freesched-android.aar"))
+
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.documentfile)
+    implementation(libs.kotlinx.coroutines.android)
+
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
+
+    debugImplementation(libs.androidx.compose.ui.tooling)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.kotlinx.coroutines.test)
+}

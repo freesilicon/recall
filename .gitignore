@@ -1,0 +1,25 @@
+# Build outputs
+.gradle/
+build/
+app/build/
+*/build/
+.cxx/
+app/.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Local config & IDE
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Third-party FreeSched source & locally built AAR (synced/built by scripts/build-freesched-aar.sh)
+.third_party/
+app/libs/*.aar
+app/libs/*.jar
+
+# Compose Preview outputs
+build/compose-preview/

@@ -1,0 +1,183 @@
+package org.freesilicon.recall
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.freesilicon.recall.engine.LocalDeterministicEncoder
+import org.freesilicon.recall.model.OcrBox
+import org.freesilicon.recall.model.ScreenshotStatus
+import org.freesilicon.recall.store.BeginImportResult
+import org.freesilicon.recall.store.RecallDatabase
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RecallDatabaseTest {
+
+    private lateinit var context: Context
+    private lateinit var db: RecallDatabase
+    private val encoder = LocalDeterministicEncoder()
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        context.deleteDatabase("test_recall.db")
+        db = RecallDatabase(context, "test_recall.db")
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+        context.deleteDatabase("test_recall.db")
+    }
+
+    @Test
+    fun sha256DeduplicationSkipsDuplicateImports() {
+        val first = db.beginImport(
+            contentSha256 = "deadbeef01",
+            sourceUri = "content://picker/1",
+            localImagePath = "/tmp/1.bin",
+            thumbnailPath = "/tmp/1.jpg",
+            displayName = "wifi_note.png",
+            width = 1080,
+            height = 1920,
+        )
+        assertTrue(first is BeginImportResult.Reserved)
+        val reserved = first as BeginImportResult.Reserved
+
+        val second = db.beginImport(
+            contentSha256 = "deadbeef01",
+            sourceUri = "content://picker/99",
+            localImagePath = "/tmp/99.bin",
+            thumbnailPath = "/tmp/99.jpg",
+            displayName = "wifi_note_copy.png",
+            width = 1080,
+            height = 1920,
+        )
+        assertTrue(second is BeginImportResult.Duplicate)
+        assertEquals(reserved.id, (second as BeginImportResult.Duplicate).existingId)
+        assertEquals(1, db.getAllScreenshots().size)
+    }
+
+    @Test
+    fun deleteWhileIndexingNeverResurrectsOnLateCommit() {
+        val reserved = db.beginImport(
+            contentSha256 = "cafebabe02",
+            sourceUri = "content://picker/2",
+            localImagePath = "/tmp/2.bin",
+            thumbnailPath = "/tmp/2.jpg",
+            displayName = "secret_receipt.png",
+            width = 1080,
+            height = 1920,
+        ) as BeginImportResult.Reserved
+
+        // User deletes screenshot while NPU/GPU indexing is still in flight.
+        val deleted = db.deleteScreenshot(reserved.id)
+        assertNotNull(deleted)
+        assertNull(db.getScreenshotById(reserved.id))
+
+        // Late indexing worker finishes and attempts to commit with stale generation.
+        val vec = encoder.encodeImageAndText(null, "Order total 42.00", "secret_receipt.png")
+        val committed = db.commitIndexResult(
+            screenshotId = reserved.id,
+            expectedGeneration = reserved.generation,
+            ocrText = "Order total 42.00",
+            ocrBoxes = listOf(OcrBox("Order total 42.00", 0.1f, 0.2f, 0.9f, 0.3f)),
+            quantizedVector = vec,
+        )
+
+        assertFalse("Late commit after delete must fail closed", committed)
+        assertEquals(0, db.getAllScreenshots().size)
+        assertEquals(0, db.countFtsRows())
+        assertEquals(0, db.countEmbeddingRows())
+
+        // Re-importing same hash gets a strictly newer generation, and stale token still fails.
+        val reimported = db.beginImport(
+            contentSha256 = "cafebabe02",
+            sourceUri = "content://picker/2",
+            localImagePath = "/tmp/2.bin",
+            thumbnailPath = "/tmp/2.jpg",
+            displayName = "secret_receipt.png",
+            width = 1080,
+            height = 1920,
+        ) as BeginImportResult.Reserved
+
+        assertTrue(reimported.generation > reserved.generation)
+        val staleCommitOnNewRow = db.commitIndexResult(
+            screenshotId = reimported.id,
+            expectedGeneration = reserved.generation,
+            ocrText = "stale overwrite",
+            ocrBoxes = emptyList(),
+            quantizedVector = vec,
+        )
+        assertFalse(staleCommitOnNewRow)
+        assertEquals(ScreenshotStatus.INDEXING, db.getScreenshotById(reimported.id)?.status)
+    }
+
+    @Test
+    fun hybridFts5AndQuantizedCosineSearchRanksRelevantMatchFirst() {
+        val wifi = db.beginImport(
+            contentSha256 = "hash_wifi",
+            sourceUri = "content://picker/10",
+            localImagePath = "/tmp/10.bin",
+            thumbnailPath = "/tmp/10.jpg",
+            displayName = "guest_wifi.png",
+            width = 1080,
+            height = 1920,
+        ) as BeginImportResult.Reserved
+        val wifiText = "Guest Wi-Fi network FreeSilicon-Lab password quartz-lattice"
+        assertTrue(
+            db.commitIndexResult(
+                screenshotId = wifi.id,
+                expectedGeneration = wifi.generation,
+                ocrText = wifiText,
+                ocrBoxes = listOf(OcrBox("password quartz-lattice", 0.12f, 0.40f, 0.85f, 0.50f)),
+                quantizedVector = encoder.encodeImageAndText(null, wifiText, "guest_wifi.png"),
+            ),
+        )
+
+        val parcel = db.beginImport(
+            contentSha256 = "hash_parcel",
+            sourceUri = "content://picker/11",
+            localImagePath = "/tmp/11.bin",
+            thumbnailPath = "/tmp/11.jpg",
+            displayName = "parcel_label.png",
+            width = 1080,
+            height = 1920,
+        ) as BeginImportResult.Reserved
+        val parcelText = "Return shipping label tracking 1Z999AA10123456784"
+        assertTrue(
+            db.commitIndexResult(
+                screenshotId = parcel.id,
+                expectedGeneration = parcel.generation,
+                ocrText = parcelText,
+                ocrBoxes = listOf(OcrBox("tracking 1Z999AA10123456784", 0.1f, 0.2f, 0.8f, 0.3f)),
+                quantizedVector = encoder.encodeImageAndText(null, parcelText, "parcel_label.png"),
+            ),
+        )
+
+        val results = db.search("quartz wifi password", encoder.encodeText("quartz wifi password"))
+        assertTrue(results.isNotEmpty())
+        assertEquals(wifi.id, results.first().screenshot.id)
+        assertTrue(results.first().lexicalScore > 0f)
+        assertTrue(results.first().semanticScore > 0f)
+        assertEquals("password quartz-lattice", results.first().matchedBox?.text)
+    }
+
+    @Test
+    fun databaseFileExistsWithPrivateStorage() {
+        db.writableDatabase
+        val dbFile: File = context.getDatabasePath("test_recall.db")
+        assertTrue(dbFile.exists())
+    }
+}
