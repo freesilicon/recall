@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_cards" path="hardware_cards/" />
+    <files-path name="shared_screenshots" path="screenshots/" />
+</paths>
