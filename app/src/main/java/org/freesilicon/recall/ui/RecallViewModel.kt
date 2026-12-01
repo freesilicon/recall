@@ -181,10 +181,23 @@ class RecallViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun shareHardwareCard(context: Context) {
+    fun shareHardwareCard(
+        context: Context,
+        darkMode: Boolean = false,
+        palette: org.freesilicon.recall.card.HardwareCardPalette? = null,
+    ) {
         val snapshot = _uiState.value.hardware ?: return
         viewModelScope.launch(Dispatchers.IO) {
-            val pngFile = HardwareCardRenderer.writeCardPng(context, snapshot)
+            val resolvedPalette = palette ?: org.freesilicon.recall.card.HardwareCardPalette.defaults(
+                darkMode = darkMode,
+                npuAccelerated = snapshot.npuAccelerated,
+            )
+            val pngFile = HardwareCardRenderer.writeCardPng(
+                context = context,
+                snapshot = snapshot,
+                darkMode = darkMode,
+                palette = resolvedPalette,
+            )
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", pngFile)
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -19,7 +20,6 @@ import org.freesilicon.recall.model.OcrBox
 import org.freesilicon.recall.model.ScreenshotRecord
 import org.freesilicon.recall.model.ScreenshotStatus
 import org.freesilicon.recall.model.SearchResult
-import org.freesilicon.recall.ui.theme.RecallColors
 import org.freesilicon.recall.ui.theme.RecallTheme
 
 private val sampleHardware = HardwareTelemetrySnapshot(
@@ -53,15 +53,15 @@ private val sampleResults = listOf(
             thumbnailPath = "",
             displayName = "studio_wifi_note.png",
             width = 1080,
-            height = 1920,
+            height = 1720,
             importedAtMs = 1733000000000L,
             importGeneration = 1L,
             status = ScreenshotStatus.INDEXED,
             ocrText = "Guest Wi-Fi: FreeSilicon-Lab\nPasscode: 4829-quartz-lattice",
             ocrBoxes = listOf(OcrBox("Passcode: 4829-quartz-lattice", 0.08f, 0.44f, 0.92f, 0.56f)),
         ),
-        score = 0.94f,
-        semanticScore = 0.89f,
+        score = 0.96f,
+        semanticScore = 0.92f,
         lexicalScore = 0.98f,
         matchedSnippet = "Passcode: 4829-quartz-lattice",
         matchedBox = OcrBox("Passcode: 4829-quartz-lattice", 0.08f, 0.44f, 0.92f, 0.56f),
@@ -73,7 +73,7 @@ private val sampleResults = listOf(
             sourceUri = "content://picker/2",
             localImagePath = "",
             thumbnailPath = "",
-            displayName = "parcel_return_qr.png",
+            displayName = "parcel_return_label.png",
             width = 1080,
             height = 1440,
             importedAtMs = 1732999000000L,
@@ -82,9 +82,9 @@ private val sampleResults = listOf(
             ocrText = "Return Tracking #1Z999AA10123456784\nDrop-off before Dec 14",
             ocrBoxes = listOf(OcrBox("Tracking #1Z999AA10123456784", 0.12f, 0.25f, 0.9f, 0.35f)),
         ),
-        score = 0.78f,
-        semanticScore = 0.74f,
-        lexicalScore = 0.81f,
+        score = 0.89f,
+        semanticScore = 0.84f,
+        lexicalScore = 0.91f,
         matchedSnippet = "Tracking #1Z999AA10123456784",
         matchedBox = OcrBox("Tracking #1Z999AA10123456784", 0.12f, 0.25f, 0.9f, 0.35f),
     ),
@@ -92,17 +92,18 @@ private val sampleResults = listOf(
 
 @Preview(showBackground = true, widthDp = 412, heightDp = 892)
 @Composable
-fun SearchHomePopulatedPreview() {
-    RecallTheme {
+fun SearchHomeLightPreview() {
+    RecallTheme(darkTheme = false, dynamicColor = false) {
         SearchHomeScreen(
             query = "wifi",
             results = sampleResults,
-            totalIndexedCount = 2,
+            totalIndexedCount = 8,
             indexingProgress = IndexingProgress(),
             hardware = sampleHardware,
             onQueryChange = {},
             onResultClick = {},
             onOpenBenchmark = {},
+            onOpenThemePicker = {},
             onPickPhotos = {},
             onPickFolder = {},
         )
@@ -111,21 +112,18 @@ fun SearchHomePopulatedPreview() {
 
 @Preview(showBackground = true, widthDp = 412, heightDp = 892)
 @Composable
-fun SearchHomeEmptyPreview() {
-    RecallTheme {
+fun SearchHomeDarkPreview() {
+    RecallTheme(darkTheme = true, dynamicColor = false) {
         SearchHomeScreen(
-            query = "",
-            results = emptyList(),
-            totalIndexedCount = 0,
+            query = "wifi",
+            results = sampleResults,
+            totalIndexedCount = 8,
             indexingProgress = IndexingProgress(),
-            hardware = sampleHardware.copy(
-                backendLabel = "CPU Fallback",
-                npuAccelerated = false,
-                isHonestFallback = true,
-            ),
+            hardware = sampleHardware,
             onQueryChange = {},
             onResultClick = {},
             onOpenBenchmark = {},
+            onOpenThemePicker = {},
             onPickPhotos = {},
             onPickFolder = {},
         )
@@ -134,8 +132,8 @@ fun SearchHomeEmptyPreview() {
 
 @Preview(showBackground = true, widthDp = 412, heightDp = 892)
 @Composable
-fun BenchmarkHardwareCardPreview() {
-    RecallTheme {
+fun BenchmarkLightPreview() {
+    RecallTheme(darkTheme = false, dynamicColor = false) {
         BenchmarkScreen(
             hardware = sampleHardware,
             indexingProgress = IndexingProgress(
@@ -146,6 +144,7 @@ fun BenchmarkHardwareCardPreview() {
             ),
             isCalibrating = false,
             onBack = {},
+            onOpenThemePicker = {},
             onRunCalibration = {},
             onShareHardwareCard = {},
         )
@@ -154,8 +153,29 @@ fun BenchmarkHardwareCardPreview() {
 
 @Preview(showBackground = true, widthDp = 412, heightDp = 892)
 @Composable
-fun DetailCropJumpPreview() {
-    RecallTheme {
+fun BenchmarkDarkPreview() {
+    RecallTheme(darkTheme = true, dynamicColor = false) {
+        BenchmarkScreen(
+            hardware = sampleHardware,
+            indexingProgress = IndexingProgress(
+                activeJobs = 1,
+                completedInBatch = 6,
+                totalInBatch = 8,
+                duplicatesSkipped = 1,
+            ),
+            isCalibrating = false,
+            onBack = {},
+            onOpenThemePicker = {},
+            onRunCalibration = {},
+            onShareHardwareCard = {},
+        )
+    }
+}
+
+@Preview(showBackground = true, widthDp = 412, heightDp = 892)
+@Composable
+fun DetailLightPreview() {
+    RecallTheme(darkTheme = false, dynamicColor = false) {
         DetailScreen(
             result = sampleResults.first(),
             onBack = {},
@@ -170,20 +190,22 @@ fun DetailCropJumpPreview() {
 @Preview(showBackground = true, widthDp = 420, heightDp = 525)
 @Composable
 fun ShareableHardwareCardPreview() {
-    val bmp = remember {
-        HardwareCardRenderer.renderToBitmap(sampleHardware).asImageBitmap()
-    }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(RecallColors.Bg)
-            .padding(8.dp),
-    ) {
-        Image(
-            bitmap = bmp,
-            contentDescription = "Shareable FreeSched Hardware Card",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxSize(),
-        )
+    RecallTheme(darkTheme = false, dynamicColor = false) {
+        val bmp = remember {
+            HardwareCardRenderer.renderToBitmap(sampleHardware, darkMode = false).asImageBitmap()
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(8.dp),
+        ) {
+            Image(
+                bitmap = bmp,
+                contentDescription = "Shareable FreeSched Hardware Card",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }

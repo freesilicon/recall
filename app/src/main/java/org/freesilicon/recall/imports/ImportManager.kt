@@ -111,54 +111,86 @@ class ImportManager(
 
     private fun importSingleUri(uri: Uri): SingleImportOutcome {
         val resolver = appContext.contentResolver
+        val displayName = resolveDisplayName(resolver, uri) ?: "screenshot.png"
+
+        // Stream the URI once into a 0600 temp file while computing SHA-256 so we never
+        // double-read content URIs or collide with another generation's files.
+        val tempFile = File(imagesDir, "tmp_${System.nanoTime()}.part")
         val sha256 = try {
-            resolver.openInputStream(uri)?.use { Sha256Hasher.hash(it) } ?: return SingleImportOutcome.Failed
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            resolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(tempFile).use { output ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        digest.update(buf, 0, read)
+                        output.write(buf, 0, read)
+                    }
+                }
+            } ?: run {
+                tempFile.delete()
+                return SingleImportOutcome.Failed
+            }
+            chmodOwnerOnly(tempFile, MODE_0600)
+            digest.digest().joinToString("") { "%02x".format(it) }
         } catch (_: Throwable) {
+            tempFile.delete()
             return SingleImportOutcome.Failed
         }
 
-        val displayName = resolveDisplayName(resolver, uri) ?: "screenshot_${sha256.take(8)}.png"
-        val imageFile = File(imagesDir, "$sha256.bin")
-        val thumbFile = File(thumbsDir, "$sha256.jpg")
-
-        // Copy raw bytes to app-private 0600 store if not already staged.
-        if (!imageFile.exists()) {
-            try {
-                resolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(imageFile).use { output ->
-                        input.copyTo(output, bufferSize = 16 * 1024)
-                    }
-                } ?: return SingleImportOutcome.Failed
-                chmodOwnerOnly(imageFile, MODE_0600)
-            } catch (_: Throwable) {
-                imageFile.delete()
-                return SingleImportOutcome.Failed
-            }
-        }
-
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(imageFile.absolutePath, bounds)
+        BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
         val width = bounds.outWidth.coerceAtLeast(1)
         val height = bounds.outHeight.coerceAtLeast(1)
 
         val reservation = database.beginImport(
             contentSha256 = sha256,
             sourceUri = uri.toString(),
-            localImagePath = imageFile.absolutePath,
-            thumbnailPath = thumbFile.absolutePath,
+            localImagePath = tempFile.absolutePath,
+            thumbnailPath = "",
             displayName = displayName,
             width = width,
             height = height,
         )
 
         if (reservation is BeginImportResult.Duplicate) {
+            tempFile.delete()
             return SingleImportOutcome.Duplicate
         }
         val reserved = reservation as BeginImportResult.Reserved
 
+        // Move into generation-scoped private paths so a stale worker can never delete
+        // a replacement import's files.
+        val imageFile = File(imagesDir, "${sha256}_g${reserved.generation}.bin")
+        val thumbFile = File(thumbsDir, "${sha256}_g${reserved.generation}.jpg")
+        if (!tempFile.renameTo(imageFile)) {
+            try {
+                tempFile.copyTo(imageFile, overwrite = true)
+            } catch (_: Throwable) {
+                tempFile.delete()
+                database.markFailed(reserved.id, reserved.generation)
+                return SingleImportOutcome.Failed
+            } finally {
+                tempFile.delete()
+            }
+        }
+        chmodOwnerOnly(imageFile, MODE_0600)
+
+        if (!database.updatePrivatePaths(
+                screenshotId = reserved.id,
+                expectedGeneration = reserved.generation,
+                localImagePath = imageFile.absolutePath,
+                thumbnailPath = thumbFile.absolutePath,
+            )
+        ) {
+            imageFile.delete()
+            return SingleImportOutcome.StaleDeleted
+        }
+
         return try {
             val decoded = decodeSampledBitmap(imageFile, maxDim = 960)
-            if (decoded != null && !thumbFile.exists()) {
+            if (decoded != null) {
                 val thumb = createScaledThumbnail(decoded, maxDim = 420)
                 FileOutputStream(thumbFile).use { out ->
                     thumb.compress(Bitmap.CompressFormat.JPEG, 86, out)
@@ -181,7 +213,7 @@ class ImportManager(
             if (committed) {
                 SingleImportOutcome.Imported
             } else {
-                // Item was deleted while indexing was in flight; clean private staged files.
+                // Item was deleted while indexing was in flight; clean only this generation's files.
                 imageFile.delete()
                 thumbFile.delete()
                 SingleImportOutcome.StaleDeleted

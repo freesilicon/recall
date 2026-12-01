@@ -104,5 +104,28 @@ class RecallImportAndCardTest {
         assertEquals('P'.code.toByte(), bytes[1])
         assertEquals('N'.code.toByte(), bytes[2])
         assertEquals('G'.code.toByte(), bytes[3])
+
+        val darkPng = HardwareCardRenderer.writeCardPng(context, snapshot, darkMode = true)
+        assertTrue(darkPng.exists() && darkPng.length() > 1024)
+    }
+
+    @Test
+    fun themePrefsRoundTripsLightDarkAndSystem() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        org.freesilicon.recall.ui.theme.ThemePrefs.choose(context, org.freesilicon.recall.ui.theme.ThemeChoice.LIGHT)
+        assertEquals(
+            org.freesilicon.recall.ui.theme.ThemeChoice.LIGHT,
+            org.freesilicon.recall.ui.theme.ThemePrefs.read(context),
+        )
+        org.freesilicon.recall.ui.theme.ThemePrefs.choose(context, org.freesilicon.recall.ui.theme.ThemeChoice.DARK)
+        assertEquals(
+            org.freesilicon.recall.ui.theme.ThemeChoice.DARK,
+            org.freesilicon.recall.ui.theme.ThemePrefs.read(context),
+        )
+        org.freesilicon.recall.ui.theme.ThemePrefs.choose(context, org.freesilicon.recall.ui.theme.ThemeChoice.SYSTEM)
+        assertEquals(
+            org.freesilicon.recall.ui.theme.ThemeChoice.SYSTEM,
+            org.freesilicon.recall.ui.theme.ThemePrefs.read(context),
+        )
     }
 }

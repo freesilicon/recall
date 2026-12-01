@@ -120,30 +120,12 @@ class LocalDeterministicEncoder : VisionTextEncoder {
 }
 
 /**
- * Days 1-2 filename/metadata OCR stub hook until the bundled on-device OCR model lands
- * in Days 3-5. Produces clean normalized bounding regions without fabricating fake words.
+ * Days 1-2 OCR stub hook until the bundled on-device OCR model lands in Days 3-5.
+ * Never fabricates OCR text or bounding boxes from filenames (filenames remain
+ * searchable separately via `ocr_fts.display_name`).
  */
 class FilenameSeedOcrExtractor : OcrExtractor {
     override fun extract(bitmap: Bitmap?, displayName: String): OcrExtractionResult {
-        val cleanName = displayName
-            .substringBeforeLast('.')
-            .replace('_', ' ')
-            .replace('-', ' ')
-            .trim()
-        if (cleanName.isBlank()) {
-            return OcrExtractionResult("", emptyList())
-        }
-        return OcrExtractionResult(
-            fullText = cleanName,
-            boxes = listOf(
-                OcrBox(
-                    text = cleanName,
-                    left = 0.08f,
-                    top = 0.08f,
-                    right = 0.92f,
-                    bottom = 0.22f,
-                ),
-            ),
-        )
+        return OcrExtractionResult(fullText = "", boxes = emptyList())
     }
 }

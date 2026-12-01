@@ -18,9 +18,9 @@ interface FreeSchedBackendProbe {
 /**
  * Real FreeSched 16 KiB AAR hardware telemetry & calibration engine.
  *
- * Uses [FreeSchedAhbNnapiPipeline.discoverDevices] + AHardwareBuffer 0x1000000
- * multi-vendor NNAPI (`google-edgetpu`, `qti-htp`/`qti-dsp`, `mtk-neuron`/`mtk-mdla`),
- * and reports CPU/GPU fallback honestly whenever NPU acceleration is unavailable.
+ * Separates NNAPI device discovery from pipeline execution so discovered accelerators
+ * (EdgeTPU, Hexagon HTP, MediaTek APU) are always reported honestly even when the
+ * float32 smoke graph falls back to serial/CPU execution.
  */
 class FreeSchedEngine : FreeSchedBackendProbe {
 
@@ -33,8 +33,17 @@ class FreeSchedEngine : FreeSchedBackendProbe {
 
         val cpuBaselineMs = runCpuCalibrationMs()
 
+        // Step 1: Discover NNAPI devices independently so discovery survives pipeline fallback.
+        val discovered: List<AhbNpuDeviceInfo> = try {
+            FreeSchedAhbNnapiPipeline.discoverDevices()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+        val discoveredLabels = discovered.map { "${it.name} (${formatVendor(it.vendor)})" }
+        val primaryDevice = discovered.firstOrNull { it.vendor != AhbNpuVendor.NONE }
+
+        // Step 2: Run bounded FreeSched AHB+NNAPI calibration.
         return try {
-            val devices: List<AhbNpuDeviceInfo> = FreeSchedAhbNnapiPipeline.discoverDevices()
             val config = AhbNnapiConfig(
                 seqLen = 16,
                 dIn = 64,
@@ -42,9 +51,9 @@ class FreeSchedEngine : FreeSchedBackendProbe {
                 dOut = 64,
                 slotCount = 2,
                 allowSerialFallback = true,
-                preferredVendor = AhbNpuVendor.NONE,
+                preferredVendor = primaryDevice?.vendor ?: AhbNpuVendor.NONE,
                 preferredBackend = AhbNpuBackend.AUTO,
-                opLowering = NnapiOpLowering.AUTO,
+                opLowering = primaryDevice?.preferredLowering ?: NnapiOpLowering.CONV1X1,
             )
             val w1 = FloatArray(config.dIn * config.dMid) { 0.01f }
             val w2 = FloatArray(config.dMid * config.dOut) { 0.01f }
@@ -60,8 +69,8 @@ class FreeSchedEngine : FreeSchedBackendProbe {
                         if (slot >= 0) {
                             val token = p.submitGpuStage(slot)
                             p.handoffGpuToNpu(token)
-                            p.completeSlot(token, 1000, 0)
-                            completed++
+                            val doneRc = p.completeSlot(token, 1000, 0)
+                            if (doneRc == 0) completed++
                         }
                     }
                     p.exitHotLoop()
@@ -73,15 +82,15 @@ class FreeSchedEngine : FreeSchedBackendProbe {
             val imgPerSec = if (msPerImg != null && msPerImg > 0f) 1000f / msPerImg else null
 
             val vendorLabel = formatVendor(stats.activeVendor)
-            val isNpu = stats.npuAcceleratorFound &&
+            val isNpu = completed > 0 &&
+                stats.npuAcceleratorFound &&
                 stats.activeMode == AhbNnapiMode.ASYNC_SYNC_FD &&
                 stats.activeVendor != AhbNpuVendor.NONE
-            val backendLabel = if (isNpu) {
-                "$vendorLabel + Vulkan"
-            } else if (stats.npuAcceleratorFound) {
-                "$vendorLabel (Serial Fallback)"
-            } else {
-                "Vulkan GPU / CPU Fallback"
+            val backendLabel = when {
+                isNpu -> "$vendorLabel + Vulkan"
+                stats.npuAcceleratorFound -> "$vendorLabel (Serial)"
+                primaryDevice != null -> "${formatVendor(primaryDevice.vendor)} (Ready · CPU smoke)"
+                else -> "Vulkan GPU / CPU Fallback"
             }
 
             HardwareTelemetrySnapshot(
@@ -91,43 +100,48 @@ class FreeSchedEngine : FreeSchedBackendProbe {
                 opLowering = stats.activeLowering.name,
                 npuAccelerated = isNpu,
                 syncFdAsyncSupported = stats.syncFdAsyncSupported,
-                discoveredDevices = devices.map { "${it.name} (${formatVendor(it.vendor)})" },
+                discoveredDevices = discoveredLabels,
                 imagesPerSec = imgPerSec,
                 msPerImage = msPerImg,
-                mjPerImage = null, // Hardware energy counter wired in Days 3-5 battery/rail probe; never faked.
-                gpuBaselineMsPerImage = if (!isNpu) msPerImg else null,
+                mjPerImage = null,
+                gpuBaselineMsPerImage = null,
                 cpuBaselineMsPerImage = cpuBaselineMs,
-                speedupVsGpu = if (!isNpu) 1.0f else null,
-                speedupVsCpu = if (msPerImg != null && msPerImg > 0f) cpuBaselineMs / msPerImg else null,
+                speedupVsGpu = null,
+                speedupVsCpu = null, // Apples-to-apples encoder speedup lands in Days 3-5; never compare disparate workloads.
                 calibrationStatus = if (isNpu) {
-                    "Measured ($CALIBRATION_IMAGES-batch FreeSched AHB+NNAPI)"
+                    "Measured ($completed-batch FreeSched AHB+NNAPI smoke)"
                 } else {
-                    "Measured (Honest fallback — no NPU async rail)"
+                    "Measured (serial fallback — INT8 encoder lands Days 3–5)"
                 },
                 deviceModel = deviceModel,
                 androidRelease = androidRelease,
                 isHonestFallback = !isNpu,
             )
         } catch (t: Throwable) {
-            // UnsatisfiedLinkError on non-arm64 JVM unit test hosts or missing NNAPI driver:
-            // report honest CPU fallback without fabricated NPU numbers.
             val cpuImgPerSec = if (cpuBaselineMs > 0f) 1000f / cpuBaselineMs else null
+            val vendorLabel = primaryDevice?.let { formatVendor(it.vendor) } ?: "None (CPU)"
+            val backendLabel = if (primaryDevice != null) {
+                "${formatVendor(primaryDevice.vendor)} detected · CPU fallback"
+            } else {
+                "CPU Fallback"
+            }
+            val reason = t.message?.take(64)?.ifBlank { null } ?: t.javaClass.simpleName
             HardwareTelemetrySnapshot(
-                backendLabel = "CPU Fallback",
-                vendorName = "None (CPU)",
+                backendLabel = backendLabel,
+                vendorName = vendorLabel,
                 activeMode = "SERIAL_FALLBACK",
-                opLowering = "NONE",
+                opLowering = primaryDevice?.preferredLowering?.name ?: "NONE",
                 npuAccelerated = false,
-                syncFdAsyncSupported = false,
-                discoveredDevices = emptyList(),
+                syncFdAsyncSupported = primaryDevice?.supportsSyncFd ?: false,
+                discoveredDevices = discoveredLabels,
                 imagesPerSec = cpuImgPerSec,
                 msPerImage = cpuBaselineMs,
                 mjPerImage = null,
                 gpuBaselineMsPerImage = null,
                 cpuBaselineMsPerImage = cpuBaselineMs,
                 speedupVsGpu = null,
-                speedupVsCpu = 1.0f,
-                calibrationStatus = "Honest CPU fallback (${t.javaClass.simpleName})",
+                speedupVsCpu = null,
+                calibrationStatus = "Honest CPU fallback ($reason)",
                 deviceModel = deviceModel,
                 androidRelease = androidRelease,
                 isHonestFallback = true,

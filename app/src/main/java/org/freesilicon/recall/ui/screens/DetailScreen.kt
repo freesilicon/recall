@@ -1,7 +1,6 @@
 package org.freesilicon.recall.ui.screens
 
 import android.graphics.BitmapFactory
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,22 +14,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -54,20 +63,26 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.freesilicon.recall.model.OcrBox
 import org.freesilicon.recall.model.SearchResult
-import org.freesilicon.recall.ui.theme.RecallColors
+import org.freesilicon.recall.ui.theme.LabelRole
+import org.freesilicon.recall.ui.theme.LabelText
+import org.freesilicon.recall.ui.theme.LocalStatusColors
 import java.io.File
 
+/**
+ * Locked Stitch R3-A (Immersive Sheet) in borderless Material 3 Google tonal style:
+ * hero 24dp screenshot canvas with soft crop-focus highlight + jump-to-crop toggle,
+ * rounded tonal extracted-text sheet with inline Copy, and a clean bottom action bar.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DetailScreen(
     result: SearchResult,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onBack: () -> Unit,
     onCopyText: () -> Unit,
     onShare: () -> Unit,
@@ -75,12 +90,14 @@ fun DetailScreen(
     onDelete: () -> Unit,
 ) {
     val rec = result.screenshot
+    val hasOcrText = rec.ocrText.isNotBlank()
+    val scheme = MaterialTheme.colorScheme
+    val status = LocalStatusColors.current
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    // Focus zoom cleanly on the matched OCR bounding box without clipping edges.
     val matchedBox = result.matchedBox
     val boxSpanWidth = matchedBox?.let { (it.right - it.left).coerceIn(0.05f, 1f) } ?: 1f
-    val initialScale = if (matchedBox != null && boxSpanWidth < 0.65f) 1.35f else 1.08f
+    val croppedScale = if (matchedBox != null && boxSpanWidth < 0.65f) 1.35f else 1.08f
     val focusOrigin = if (matchedBox != null) {
         TransformOrigin(
             pivotFractionX = ((matchedBox.left + matchedBox.right) * 0.5f).coerceIn(0.15f, 0.85f),
@@ -89,7 +106,9 @@ fun DetailScreen(
     } else {
         TransformOrigin.Center
     }
-    var scale by remember(rec.id) { mutableFloatStateOf(initialScale) }
+
+    var zoomedToCrop by remember(rec.id) { mutableStateOf(matchedBox != null) }
+    var scale by remember(rec.id) { mutableFloatStateOf(if (matchedBox != null) croppedScale else 1f) }
     var offsetX by remember(rec.id) { mutableFloatStateOf(0f) }
     var offsetY by remember(rec.id) { mutableFloatStateOf(0f) }
 
@@ -99,23 +118,23 @@ fun DetailScreen(
     }
 
     Scaffold(
-        containerColor = RecallColors.Bg,
+        containerColor = scheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
                     Column {
                         Text(
-                            rec.displayName,
-                            fontSize = 15.sp,
+                            text = rec.displayName,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            "GEN #${rec.importGeneration} · SHA ${rec.contentSha256.take(10)}",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = RecallColors.TextMuted,
+                        LabelText(
+                            text = "gen ${rec.importGeneration} · sha ${rec.contentSha256.take(10)}",
+                            role = LabelRole.META,
+                            color = scheme.onSurfaceVariant,
                         )
                     }
                 },
@@ -125,11 +144,55 @@ fun DetailScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = RecallColors.Bg,
-                    titleContentColor = RecallColors.TextPrimary,
-                    navigationIconContentColor = RecallColors.TextPrimary,
+                    containerColor = scheme.background,
+                    titleContentColor = scheme.onBackground,
+                    navigationIconContentColor = scheme.onBackground,
                 ),
             )
+        },
+        bottomBar = {
+            Surface(color = scheme.background) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = onCopyText,
+                        enabled = hasOcrText,
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        LabelText("Copy text", LabelRole.BUTTON)
+                    }
+                    FilledTonalIconButton(onClick = onShare) {
+                        Icon(Icons.Rounded.Share, contentDescription = "Share screenshot")
+                    }
+                    // v1.1 Share-Safe PII redact hook — visibly muted/unavailable until v1.1 lands.
+                    FilledTonalIconButton(
+                        onClick = onRedactPiiStub,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = scheme.surfaceContainerHigh,
+                            contentColor = scheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        ),
+                    ) {
+                        Icon(Icons.Rounded.PrivacyTip, contentDescription = "Redact PII (v1.1)")
+                    }
+                    FilledTonalIconButton(
+                        onClick = { showDeleteConfirm = true },
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = status.failing.container,
+                            contentColor = status.failing.onContainer,
+                        ),
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete screenshot")
+                    }
+                }
+            }
         },
     ) { padding ->
         Column(
@@ -137,13 +200,14 @@ fun DetailScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(RecallColors.Surface)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(scheme.surfaceContainer)
                     .pointerInput(rec.id) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             scale = (scale * zoom).coerceIn(1f, 4f)
@@ -171,98 +235,126 @@ fun DetailScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
-                        PreviewScreenshotCanvas(
-                            ocrText = rec.ocrText,
-                        )
+                        PreviewScreenshotCanvas(ocrText = rec.ocrText)
                     }
 
                     HighlightBoxesOverlay(
                         boxes = rec.ocrBoxes,
-                        matchedBox = result.matchedBox,
+                        matchedBox = matchedBox,
+                        accentColor = scheme.primary,
                     )
                 }
 
-                if (result.matchedBox != null) {
-                    Surface(
-                        color = RecallColors.Bg.copy(alpha = 0.88f),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, RecallColors.Teal.copy(alpha = 0.6f)),
+                if (matchedBox != null) {
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopStart)
+                            .fillMaxWidth()
                             .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            "CROP FOCUS · MATCH REGION",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = RecallColors.Teal,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        )
+                        Surface(
+                            color = scheme.surfaceContainerLowest.copy(alpha = 0.92f),
+                            shape = CircleShape,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(status.ok.ink),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                LabelText(
+                                    text = "matched region",
+                                    role = LabelRole.META,
+                                    color = scheme.onSurface,
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                zoomedToCrop = !zoomedToCrop
+                                scale = if (zoomedToCrop) croppedScale else 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            },
+                            color = scheme.primaryContainer,
+                            shape = CircleShape,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CenterFocusStrong,
+                                    contentDescription = null,
+                                    tint = scheme.onPrimaryContainer,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                LabelText(
+                                    text = if (zoomedToCrop) "fit" else "jump to crop",
+                                    role = LabelRole.META,
+                                    color = scheme.onPrimaryContainer,
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            // Immersive rounded extracted-text sheet card (locked R3-A)
             Surface(
-                color = RecallColors.Surface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, RecallColors.Border),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(112.dp),
+                color = scheme.surfaceContainer,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(
-                    modifier = Modifier
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
-                ) {
-                    Text(
-                        "EXTRACTED TEXT & SNIPPET",
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = RecallColors.TextMuted,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = rec.ocrText.ifBlank { "No OCR text recorded yet for this screenshot." },
-                        fontSize = 13.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = RecallColors.TextPrimary,
-                    )
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LabelText(
+                            text = "Extracted text",
+                            role = LabelRole.SECTION,
+                            color = scheme.onSurface,
+                        )
+                        FilledTonalButton(
+                            onClick = onCopyText,
+                            enabled = hasOcrText,
+                            shape = CircleShape,
+                        ) {
+                            LabelText("Copy", LabelRole.CHIP)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        color = scheme.surfaceContainerLowest,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(88.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = rec.ocrText.ifBlank { "No text extracted yet for this screenshot." },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = scheme.onSurface,
+                            )
+                        }
+                    }
                 }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ActionButton(
-                    icon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = RecallColors.Cyan) },
-                    label = "Copy",
-                    onClick = onCopyText,
-                    modifier = Modifier.weight(1f),
-                )
-                ActionButton(
-                    icon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = RecallColors.Teal) },
-                    label = "Share",
-                    onClick = onShare,
-                    modifier = Modifier.weight(1f),
-                )
-                ActionButton(
-                    icon = { Icon(Icons.Rounded.PrivacyTip, contentDescription = null, tint = RecallColors.Amber) },
-                    label = "Redact",
-                    onClick = onRedactPiiStub,
-                    modifier = Modifier.weight(1f),
-                )
-                ActionButton(
-                    icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = RecallColors.Danger) },
-                    label = "Delete",
-                    onClick = { showDeleteConfirm = true },
-                    modifier = Modifier.weight(1f),
-                )
             }
         }
     }
@@ -270,12 +362,9 @@ fun DetailScreen(
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            containerColor = RecallColors.Surface,
-            titleContentColor = RecallColors.TextPrimary,
-            textContentColor = RecallColors.TextSecondary,
-            title = { Text("Delete Screenshot?") },
+            title = { Text("Delete screenshot?") },
             text = {
-                Text("Atomically removes this screenshot, OCR index, and quantized embedding from Recall's private store.")
+                Text("Atomically removes this screenshot, its FTS index entry, and quantized embedding from Recall's private store.")
             },
             confirmButton = {
                 TextButton(
@@ -284,12 +373,12 @@ fun DetailScreen(
                         onDelete()
                     },
                 ) {
-                    Text("Delete", color = RecallColors.Danger, fontWeight = FontWeight.Bold)
+                    LabelText("Delete", LabelRole.BUTTON, color = status.failing.ink)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancel", color = RecallColors.TextSecondary)
+                    LabelText("Cancel", LabelRole.BUTTON)
                 }
             },
         )
@@ -300,6 +389,7 @@ fun DetailScreen(
 private fun HighlightBoxesOverlay(
     boxes: List<OcrBox>,
     matchedBox: OcrBox?,
+    accentColor: Color,
 ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
         for (box in boxes) {
@@ -308,15 +398,20 @@ private fun HighlightBoxesOverlay(
             val top = box.top.coerceIn(0f, 1f) * size.height
             val width = ((box.right - box.left).coerceIn(0.02f, 1f)) * size.width
             val height = ((box.bottom - box.top).coerceIn(0.02f, 1f)) * size.height
-            drawRect(
-                color = if (isMatched) RecallColors.Teal.copy(alpha = 0.20f) else Color.Transparent,
+            val corner = CornerRadius(14f, 14f)
+            if (isMatched) {
+                drawRoundRect(
+                    color = accentColor.copy(alpha = 0.14f),
+                    topLeft = Offset(left, top),
+                    size = Size(width, height),
+                    cornerRadius = corner,
+                )
+            }
+            drawRoundRect(
+                color = if (isMatched) accentColor else accentColor.copy(alpha = 0.35f),
                 topLeft = Offset(left, top),
                 size = Size(width, height),
-            )
-            drawRect(
-                color = if (isMatched) RecallColors.Teal else RecallColors.Cyan.copy(alpha = 0.45f),
-                topLeft = Offset(left, top),
-                size = Size(width, height),
+                cornerRadius = corner,
                 style = Stroke(width = if (isMatched) 4f else 2f),
             )
         }
@@ -324,49 +419,25 @@ private fun HighlightBoxesOverlay(
 }
 
 @Composable
-private fun PreviewScreenshotCanvas(
-    ocrText: String,
-) {
+private fun PreviewScreenshotCanvas(ocrText: String) {
+    val scheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0E1420))
+            .background(scheme.surfaceContainerHigh)
             .padding(horizontal = 36.dp, vertical = 28.dp),
     ) {
         Text(
-            ocrText,
-            fontSize = 15.sp,
-            fontFamily = FontFamily.Monospace,
-            color = RecallColors.TextPrimary,
+            text = ocrText,
+            style = MaterialTheme.typography.titleMedium,
+            color = scheme.onSurface,
             modifier = Modifier.align(Alignment.CenterStart),
         )
-        Text(
-            "OFFLINE APP-PRIVATE CACHE",
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace,
-            color = RecallColors.TextMuted,
+        LabelText(
+            text = "0600 app-private cache",
+            role = LabelRole.META,
+            color = scheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.BottomStart),
         )
-    }
-}
-
-@Composable
-private fun ActionButton(
-    icon: @Composable () -> Unit,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    OutlinedButton(
-        onClick = onClick,
-        border = BorderStroke(1.dp, RecallColors.Border),
-        shape = RoundedCornerShape(12.dp),
-        modifier = modifier,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            icon()
-            Spacer(Modifier.height(2.dp))
-            Text(label, fontSize = 11.sp, color = RecallColors.TextPrimary, maxLines = 1)
-        }
     }
 }

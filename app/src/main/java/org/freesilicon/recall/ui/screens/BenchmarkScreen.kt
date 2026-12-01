@@ -1,6 +1,5 @@
 package org.freesilicon.recall.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,76 +10,131 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.freesilicon.recall.model.HardwareTelemetrySnapshot
 import org.freesilicon.recall.model.IndexingProgress
-import org.freesilicon.recall.ui.theme.RecallColors
+import org.freesilicon.recall.ui.theme.LabelRole
+import org.freesilicon.recall.ui.theme.LabelText
+import org.freesilicon.recall.ui.theme.LocalStatusColors
 import java.util.Locale
 
+/**
+ * Locked Stitch R2-A (Editorial Canvas) in borderless Material 3 Google tonal style:
+ * live indexing batch pill, 2x2 tonal hardware receipt preview card, 8-image calibration
+ * bars, discovered NNAPI accelerators, and Re-calibrate + Share hardware card actions.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BenchmarkScreen(
     hardware: HardwareTelemetrySnapshot?,
     indexingProgress: IndexingProgress,
     isCalibrating: Boolean,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     onBack: () -> Unit,
+    onOpenThemePicker: () -> Unit,
     onRunCalibration: () -> Unit,
     onShareHardwareCard: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
+
     Scaffold(
-        containerColor = RecallColors.Bg,
+        containerColor = scheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {
-                    Column {
-                        Text("FreeSched Benchmark", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            "LIVE GPU + NPU TELEMETRY",
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = RecallColors.TextMuted,
-                        )
-                    }
+                    Text(
+                        "Hardware benchmark",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },
+                actions = {
+                    IconButton(onClick = onOpenThemePicker) {
+                        Icon(Icons.Rounded.DarkMode, contentDescription = "Choose theme")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = RecallColors.Bg,
-                    titleContentColor = RecallColors.TextPrimary,
-                    navigationIconContentColor = RecallColors.TextPrimary,
+                    containerColor = scheme.background,
+                    titleContentColor = scheme.onBackground,
+                    navigationIconContentColor = scheme.onBackground,
+                    actionIconContentColor = scheme.onSurfaceVariant,
                 ),
             )
+        },
+        bottomBar = {
+            if (hardware != null) {
+                Surface(color = scheme.background) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = onRunCalibration,
+                            enabled = !isCalibrating,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            LabelText(
+                                if (isCalibrating) "Measuring…" else "Re-calibrate",
+                                LabelRole.BUTTON,
+                            )
+                        }
+                        Button(
+                            onClick = onShareHardwareCard,
+                            shape = CircleShape,
+                            modifier = Modifier.weight(1.4f),
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            LabelText("Share card", LabelRole.BUTTON)
+                        }
+                    }
+                }
+            }
         },
     ) { padding ->
         Column(
@@ -88,86 +142,62 @@ fun BenchmarkScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (indexingProgress.isIndexing || indexingProgress.totalInBatch > 0) {
                 BatchProgressCard(indexingProgress)
             }
 
             if (hardware != null) {
-                HardwareReceiptCard(hardware)
-                CalibrationComparisonCard(hardware)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = onRunCalibration,
-                        enabled = !isCalibrating,
-                        border = BorderStroke(1.dp, RecallColors.Border),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = RecallColors.Cyan)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (isCalibrating) "Measuring…" else "Calibrate",
-                            color = RecallColors.TextPrimary,
-                        )
-                    }
-                    Button(
-                        onClick = onShareHardwareCard,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RecallColors.Teal,
-                            contentColor = Color(0xFF041C18),
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1.45f),
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "Share Card",
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                EditorialHardwareCard(hardware)
+                CalibrationCard(hardware)
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
 @Composable
 private fun BatchProgressCard(progress: IndexingProgress) {
+    val scheme = MaterialTheme.colorScheme
+    val status = LocalStatusColors.current
     Surface(
-        color = RecallColors.Surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, RecallColors.Border),
+        color = scheme.surfaceContainer,
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    if (progress.isIndexing) "BATCH INDEXING ACTIVE" else "LAST IMPORT BATCH",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = if (progress.isIndexing) RecallColors.Cyan else RecallColors.TextMuted,
-                )
-                Text(
-                    "${progress.completedInBatch}/${progress.totalInBatch} · ${progress.duplicatesSkipped} deduped",
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = RecallColors.TextSecondary,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (progress.isIndexing) status.working.ink else status.ok.ink),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    LabelText(
+                        text = if (progress.isIndexing) {
+                            "Indexing batch · ${progress.completedInBatch} of ${progress.totalInBatch}"
+                        } else {
+                            "Last batch · ${progress.completedInBatch} of ${progress.totalInBatch}"
+                        },
+                        role = LabelRole.SECTION,
+                        color = scheme.onSurface,
+                    )
+                }
+                LabelText(
+                    text = "${progress.duplicatesSkipped} skipped",
+                    role = LabelRole.META,
+                    color = scheme.onSurfaceVariant,
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             val fraction = if (progress.totalInBatch > 0) {
                 progress.completedInBatch.toFloat() / progress.totalInBatch.toFloat()
             } else {
@@ -175,57 +205,98 @@ private fun BatchProgressCard(progress: IndexingProgress) {
             }
             LinearProgressIndicator(
                 progress = { fraction },
-                color = RecallColors.Cyan,
-                trackColor = RecallColors.Border,
-                modifier = Modifier.fillMaxWidth(),
+                color = scheme.primary,
+                trackColor = scheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape),
             )
         }
     }
 }
 
 @Composable
-private fun HardwareReceiptCard(snapshot: HardwareTelemetrySnapshot) {
-    val accent = if (snapshot.npuAccelerated) RecallColors.Teal else RecallColors.Cyan
+private fun EditorialHardwareCard(snapshot: HardwareTelemetrySnapshot) {
+    val scheme = MaterialTheme.colorScheme
+    val status = LocalStatusColors.current
+    val badgeTone = if (snapshot.npuAccelerated) status.ok else status.working
+
     Surface(
-        color = RecallColors.Surface,
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, RecallColors.Border),
+        color = scheme.surfaceContainer,
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Text(
-                "FREESILICON // FREESCHED 16 KiB AAR",
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                color = accent,
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                snapshot.backendLabel,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = RecallColors.TextPrimary,
-            )
-            Text(
-                "${snapshot.deviceModel} · ${snapshot.androidRelease}",
-                fontSize = 12.sp,
-                color = RecallColors.TextSecondary,
-            )
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = scheme.surfaceContainerLowest,
+                    shape = CircleShape,
+                ) {
+                    LabelText(
+                        text = "Recall · freesched",
+                        role = LabelRole.META,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+                Surface(
+                    color = badgeTone.container,
+                    shape = CircleShape,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(badgeTone.ink),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        LabelText(
+                            text = if (snapshot.npuAccelerated) "npu active" else "honest fallback",
+                            role = LabelRole.META,
+                            color = badgeTone.onContainer,
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(14.dp))
+            Text(
+                text = snapshot.backendLabel,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "${snapshot.deviceModel} · ${snapshot.androidRelease} · 16 KiB page size",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+
+            Spacer(Modifier.height(16.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                MetricBox(
-                    label = "THROUGHPUT",
-                    value = snapshot.imagesPerSec?.let { String.format(Locale.US, "%.1f img/s", it) } ?: "—",
+                MetricTile(
+                    label = "throughput",
+                    value = snapshot.imagesPerSec?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
+                    unit = "img/s",
                     modifier = Modifier.weight(1f),
                 )
-                MetricBox(
-                    label = "LATENCY",
-                    value = snapshot.msPerImage?.let { String.format(Locale.US, "%.2f ms/img", it) } ?: "—",
+                MetricTile(
+                    label = "latency",
+                    value = snapshot.msPerImage?.let { String.format(Locale.US, "%.2f", it) } ?: "—",
+                    unit = "ms/img",
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -234,14 +305,17 @@ private fun HardwareReceiptCard(snapshot: HardwareTelemetrySnapshot) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                MetricBox(
-                    label = "ENERGY",
-                    value = snapshot.mjPerImage?.let { String.format(Locale.US, "%.2f mJ/img", it) } ?: "—",
+                MetricTile(
+                    label = "energy",
+                    value = snapshot.mjPerImage?.let { String.format(Locale.US, "%.2f", it) } ?: "—",
+                    unit = if (snapshot.mjPerImage != null) "mJ/img" else "unmeasured",
                     modifier = Modifier.weight(1f),
                 )
-                MetricBox(
-                    label = "VS CPU BASE",
-                    value = snapshot.speedupVsCpu?.let { String.format(Locale.US, "%.2fx", it) } ?: "1.00x",
+                MetricTile(
+                    label = "vs cpu",
+                    value = snapshot.speedupVsCpu?.let { String.format(Locale.US, "%.2fx", it) } ?: "—",
+                    unit = if (snapshot.speedupVsCpu != null) "baseline" else "pending",
+                    accent = snapshot.speedupVsCpu != null,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -249,82 +323,128 @@ private fun HardwareReceiptCard(snapshot: HardwareTelemetrySnapshot) {
             if (snapshot.isHonestFallback) {
                 Spacer(Modifier.height(12.dp))
                 Surface(
-                    color = RecallColors.Amber.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, RecallColors.Amber.copy(alpha = 0.4f)),
+                    color = status.working.container,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        "Honest Telemetry: ${snapshot.calibrationStatus}. No NPU acceleration numbers are faked.",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = RecallColors.Amber,
-                        modifier = Modifier.padding(10.dp),
+                    LabelText(
+                        text = snapshot.calibrationStatus,
+                        role = LabelRole.META,
+                        color = status.working.onContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     )
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "RAIL: ${snapshot.ahbUsageFlag}\nABI : ${snapshot.pageSizeLabel} · ${snapshot.activeMode} (${snapshot.opLowering})",
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                color = RecallColors.TextMuted,
-            )
+            Spacer(Modifier.height(14.dp))
+            Surface(
+                color = scheme.surfaceContainerLowest,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = status.ok.ink,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    LabelText(
+                        text = "Air-gapped · 0 network calls · freesilicon.org",
+                        role = LabelRole.META,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun CalibrationComparisonCard(snapshot: HardwareTelemetrySnapshot) {
+private fun CalibrationCard(snapshot: HardwareTelemetrySnapshot) {
+    val scheme = MaterialTheme.colorScheme
+    val status = LocalStatusColors.current
+    val cpuMs = snapshot.cpuBaselineMsPerImage ?: 1f
+    val activeMs = snapshot.msPerImage ?: cpuMs
+    val maxMs = maxOf(cpuMs, activeMs, 0.1f)
+
     Surface(
-        color = RecallColors.Surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, RecallColors.Border),
+        color = scheme.surfaceContainer,
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                "8-IMAGE CALIBRATION BASELINE",
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                color = RecallColors.TextMuted,
+        Column(modifier = Modifier.padding(20.dp)) {
+            LabelText(
+                text = "8-image calibration run",
+                role = LabelRole.SECTION,
+                color = scheme.onSurface,
             )
-            Spacer(Modifier.height(10.dp))
-            val cpuMs = snapshot.cpuBaselineMsPerImage ?: 1f
-            val activeMs = snapshot.msPerImage ?: cpuMs
-            val maxMs = maxOf(cpuMs, activeMs, 0.1f)
-
-            ComparisonBarRow(
-                label = "CPU Baseline",
+            Spacer(Modifier.height(12.dp))
+            CalibrationBar(
+                label = "CPU baseline",
                 valueText = String.format(Locale.US, "%.2f ms/img", cpuMs),
-                fraction = (cpuMs / maxMs).coerceIn(0.12f, 1f),
-                color = RecallColors.TextSecondary,
+                fraction = (cpuMs / maxMs).coerceIn(0.14f, 1f),
+                barColor = scheme.outline,
             )
-            Spacer(Modifier.height(10.dp))
-            ComparisonBarRow(
-                label = snapshot.backendLabel,
+            Spacer(Modifier.height(12.dp))
+            CalibrationBar(
+                label = "FreeSched active",
                 valueText = String.format(Locale.US, "%.2f ms/img", activeMs),
-                fraction = (activeMs / maxMs).coerceIn(0.12f, 1f),
-                color = if (snapshot.npuAccelerated) RecallColors.Teal else RecallColors.Cyan,
+                fraction = (activeMs / maxMs).coerceIn(0.14f, 1f),
+                barColor = if (snapshot.npuAccelerated) status.ok.ink else scheme.primary,
             )
 
-            if (snapshot.discoveredDevices.isNotEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    "DISCOVERED NNAPI ACCELERATORS",
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = RecallColors.TextMuted,
-                )
-                Spacer(Modifier.height(4.dp))
-                snapshot.discoveredDevices.forEach { dev ->
-                    Text(
-                        "• $dev",
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = RecallColors.TextSecondary,
+            Spacer(Modifier.height(16.dp))
+            LabelText(
+                text = "Discovered NNAPI accelerators",
+                role = LabelRole.SECTION,
+                color = scheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(8.dp))
+            if (snapshot.discoveredDevices.isEmpty()) {
+                Surface(
+                    color = scheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    LabelText(
+                        text = "No NNAPI hardware accelerators reported on this host",
+                        role = LabelRole.META,
+                        color = scheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                     )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    snapshot.discoveredDevices.forEach { dev ->
+                        Surface(
+                            color = scheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(status.ok.ink),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                LabelText(
+                                    text = dev,
+                                    role = LabelRole.META,
+                                    color = scheme.onSurface,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -332,66 +452,76 @@ private fun CalibrationComparisonCard(snapshot: HardwareTelemetrySnapshot) {
 }
 
 @Composable
-private fun ComparisonBarRow(
+private fun CalibrationBar(
     label: String,
     valueText: String,
     fraction: Float,
-    color: Color,
+    barColor: Color,
 ) {
+    val scheme = MaterialTheme.colorScheme
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(label, fontSize = 12.sp, color = RecallColors.TextPrimary)
-            Text(valueText, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = color)
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+            LabelText(valueText, LabelRole.META, color = scheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(6.dp))
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(8.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(RecallColors.Bg),
+                .clip(CircleShape)
+                .background(scheme.surfaceContainerHighest),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(fraction)
                     .height(8.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(color),
+                    .clip(CircleShape)
+                    .background(barColor),
             )
         }
     }
 }
 
 @Composable
-private fun MetricBox(
+private fun MetricTile(
     label: String,
     value: String,
+    unit: String,
     modifier: Modifier = Modifier,
+    accent: Boolean = false,
 ) {
+    val scheme = MaterialTheme.colorScheme
     Surface(
-        color = RecallColors.Bg,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, RecallColors.Border),
+        color = scheme.surfaceContainerLowest,
+        shape = RoundedCornerShape(18.dp),
         modifier = modifier,
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                label,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                color = RecallColors.TextMuted,
+        Column(modifier = Modifier.padding(14.dp)) {
+            LabelText(
+                text = label,
+                role = LabelRole.META,
+                color = scheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                value,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = RecallColors.TextPrimary,
-            )
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (accent) scheme.primary else scheme.onSurface,
+                )
+                Spacer(Modifier.width(4.dp))
+                LabelText(
+                    text = unit,
+                    role = LabelRole.META,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 3.dp),
+                )
+            }
         }
     }
 }

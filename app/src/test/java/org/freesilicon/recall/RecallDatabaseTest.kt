@@ -175,6 +175,37 @@ class RecallDatabaseTest {
     }
 
     @Test
+    fun deleteAfterIndexingRemovesFtsAndEmbeddingRowsCleanly() {
+        val reserved = db.beginImport(
+            contentSha256 = "hash_delete_after_index",
+            sourceUri = "content://picker/77",
+            localImagePath = "/tmp/77.bin",
+            thumbnailPath = "/tmp/77.jpg",
+            displayName = "boarding_pass.png",
+            width = 1080,
+            height = 1920,
+        ) as BeginImportResult.Reserved
+        val text = "Flight FS204 Gate B14 Seat 12A"
+        assertTrue(
+            db.commitIndexResult(
+                screenshotId = reserved.id,
+                expectedGeneration = reserved.generation,
+                ocrText = text,
+                ocrBoxes = listOf(OcrBox("Gate B14", 0.1f, 0.2f, 0.8f, 0.3f)),
+                quantizedVector = encoder.encodeImageAndText(null, text, "boarding_pass.png"),
+            ),
+        )
+        assertEquals(1, db.countFtsRows())
+        assertEquals(1, db.countEmbeddingRows())
+
+        assertNotNull(db.deleteScreenshot(reserved.id))
+        assertEquals(0, db.getAllScreenshots().size)
+        assertEquals("FTS row must be deleted via integer binding", 0, db.countFtsRows())
+        assertEquals(0, db.countEmbeddingRows())
+        assertTrue(db.search("Gate B14", encoder.encodeText("Gate B14")).isEmpty())
+    }
+
+    @Test
     fun databaseFileExistsWithPrivateStorage() {
         db.writableDatabase
         val dbFile: File = context.getDatabasePath("test_recall.db")

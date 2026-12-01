@@ -178,13 +178,20 @@ class RecallDatabase(
         db.beginTransactionNonExclusive()
         try {
             db.rawQuery(
-                "SELECT id FROM screenshots WHERE content_sha256 = ? LIMIT 1",
+                "SELECT id, status FROM screenshots WHERE content_sha256 = ? LIMIT 1",
                 arrayOf(contentSha256),
             ).use { c ->
                 if (c.moveToFirst()) {
                     val existingId = c.getLong(0)
-                    db.setTransactionSuccessful()
-                    return BeginImportResult.Duplicate(existingId)
+                    val status = c.getString(1)
+                    if (status != ScreenshotStatus.FAILED.name) {
+                        db.setTransactionSuccessful()
+                        return BeginImportResult.Duplicate(existingId)
+                    }
+                    // Allow retrying a previously FAILED import with a fresh monotonic generation.
+                    deleteFtsById(db, existingId)
+                    db.delete("embeddings", "screenshot_id = ?", arrayOf(existingId.toString()))
+                    db.delete("screenshots", "id = ?", arrayOf(existingId.toString()))
                 }
             }
 
@@ -264,7 +271,7 @@ class RecallDatabase(
                 return false
             }
 
-            db.delete("ocr_fts", "screenshot_id = ?", arrayOf(screenshotId.toString()))
+            deleteFtsById(db, screenshotId)
             val ftsValues = ContentValues().apply {
                 put("screenshot_id", screenshotId)
                 put("display_name", displayName)
@@ -334,7 +341,7 @@ class RecallDatabase(
                 db.setTransactionSuccessful()
                 return null
             }
-            db.delete("ocr_fts", "screenshot_id = ?", arrayOf(screenshotId.toString()))
+            deleteFtsById(db, screenshotId)
             db.delete("embeddings", "screenshot_id = ?", arrayOf(screenshotId.toString()))
             db.delete("screenshots", "id = ?", arrayOf(screenshotId.toString()))
             db.setTransactionSuccessful()
@@ -342,6 +349,50 @@ class RecallDatabase(
         } finally {
             db.endTransaction()
             enforceOwnerOnlyPermissions()
+        }
+    }
+
+    /**
+     * Updates generation-scoped private paths after atomic staging; fails closed if
+     * the row was deleted or replaced while indexing was in flight.
+     */
+    fun updatePrivatePaths(
+        screenshotId: Long,
+        expectedGeneration: Long,
+        localImagePath: String,
+        thumbnailPath: String,
+    ): Boolean {
+        val db = writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            val values = ContentValues().apply {
+                put("local_image_path", localImagePath)
+                put("thumbnail_path", thumbnailPath)
+            }
+            val updated = db.update(
+                "screenshots",
+                values,
+                "id = ? AND import_generation = ?",
+                arrayOf(screenshotId.toString(), expectedGeneration.toString()),
+            )
+            if (updated == 1) {
+                db.setTransactionSuccessful()
+                return true
+            }
+            return false
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /**
+     * Uses `bindLong` so SQLite FTS4/FTS5 integer `screenshot_id` values match accurately
+     * (string-bound `delete()` leaves integer FTS rows orphaned).
+     */
+    private fun deleteFtsById(db: SQLiteDatabase, screenshotId: Long) {
+        db.compileStatement("DELETE FROM ocr_fts WHERE screenshot_id = ?").use { stmt ->
+            stmt.bindLong(1, screenshotId)
+            stmt.executeUpdateDelete()
         }
     }
 
