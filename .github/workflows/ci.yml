@@ -62,7 +62,7 @@ jobs:
       - name: Verify INT8 model packs in AAB (:models_pack) and debug APK
         run: |
           set -euo pipefail
-          unzip -l app/build/outputs/bundle/debug/app-debug.aab | grep -q "models_pack/assets/recall_models/dual_tower_int8.rcl1"
-          unzip -l app/build/outputs/bundle/debug/app-debug.aab | grep -q "models_pack/assets/recall_models/ocr_glyphs_int8.rcl1"
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q "recall_models/dual_tower_int8.rcl1"
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q "recall_models/ocr_glyphs_int8.rcl1"
+          for f in dual_tower_int8.rcl1 ocr_glyphs_int8.rcl1 mobileclip_s0_vision_int8.onnx mobileclip_s0_text_int8.onnx mobileclip_s0_tokenizer.json; do
+            unzip -l app/build/outputs/bundle/debug/app-debug.aab | grep -q "models_pack/assets/recall_models/$f"
+            unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q "recall_models/$f"
+          done

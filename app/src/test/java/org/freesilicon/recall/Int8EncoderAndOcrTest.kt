@@ -5,8 +5,10 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import org.freesilicon.recall.engine.BitmapOcrExtractor
+import org.freesilicon.recall.engine.ClipBpeTokenizer
 import org.freesilicon.recall.engine.FreeSchedEngine
 import org.freesilicon.recall.engine.Int8DualTowerEncoder
+import org.freesilicon.recall.engine.MobileClipOnnxEncoder
 import org.freesilicon.recall.engine.ModelPackLoader
 import org.freesilicon.recall.engine.VectorMath
 import org.junit.Assert.assertEquals
@@ -136,6 +138,37 @@ class Int8EncoderAndOcrTest {
             "Expected INT8 pack tag in calibrationStatus: '${snap.calibrationStatus}'",
             snap.calibrationStatus.contains("INT8 pack"),
         )
+    }
+
+    @Test
+    fun clipBpeTokenizerLoadsAndEncodesWithExactControlTokens() {
+        val tok = ClipBpeTokenizer.load(context)
+        assertNotNull("mobileclip_s0_tokenizer.json must load", tok)
+
+        val ids = tok!!.encode("a red coffee mug")
+        assertEquals(ClipBpeTokenizer.CONTEXT_LENGTH, ids.size)
+        assertEquals(ClipBpeTokenizer.DEFAULT_BOS_ID.toLong(), ids[0])
+        // "a", "red", "coffee", "mug" -> 4 tokens + BOS + EOS at index 5
+        assertEquals(ClipBpeTokenizer.DEFAULT_EOS_ID.toLong(), ids[5])
+        assertEquals(ClipBpeTokenizer.DEFAULT_PAD_ID.toLong(), ids[6])
+        assertTrue(ids[1] != ids[2] && ids[2] != ids[3] && ids[3] != ids[4])
+    }
+
+    @Test
+    fun mobileClipPreprocessorOutputsNormalizedNchw256() {
+        val fallback = Int8DualTowerEncoder(ModelPackLoader.loadDualTower(context))
+        val encoder = MobileClipOnnxEncoder(context, fallback)
+        val bmp = Bitmap.createBitmap(512, 256, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(Color.rgb(255, 128, 0))
+        val nchw = encoder.preprocessImage(bmp)
+        bmp.recycle()
+        encoder.close()
+
+        val plane = MobileClipOnnxEncoder.IMAGE_SIZE * MobileClipOnnxEncoder.IMAGE_SIZE
+        assertEquals(3 * plane, nchw.size)
+        assertEquals(1.0f, nchw[0], 0.01f)
+        assertEquals(128f / 255f, nchw[plane], 0.01f)
+        assertEquals(0.0f, nchw[2 * plane], 0.01f)
     }
 
     private fun renderTextBitmap(

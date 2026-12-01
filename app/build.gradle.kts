@@ -24,6 +24,17 @@ val exportInt8Models by tasks.registering(Exec::class) {
     )
 }
 
+val fetchMobileClipOnnx by tasks.registering(Exec::class) {
+    workingDir = rootProject.projectDir
+    commandLine("bash", "scripts/fetch-mobileclip-onnx.sh")
+    inputs.file(rootProject.file("scripts/fetch-mobileclip-onnx.sh"))
+    outputs.files(
+        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_vision_int8.onnx"),
+        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_text_int8.onnx"),
+        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_tokenizer.json"),
+    )
+}
+
 android {
     namespace = "org.freesilicon.recall"
     compileSdk = 35
@@ -80,6 +91,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        noCompress += listOf("onnx", "rcl1")
+    }
+
     // 16 KiB page alignment: keep .so uncompressed and page-aligned in APK/AAB.
     packaging {
         jniLibs {
@@ -98,10 +113,10 @@ android {
 }
 
 tasks.named("preBuild").configure {
-    dependsOn(ensureFreeSchedAar, exportInt8Models)
+    dependsOn(ensureFreeSchedAar, exportInt8Models, fetchMobileClipOnnx)
 }
 tasks.matching { it.name.contains("AssetPack", ignoreCase = true) }.configureEach {
-    dependsOn(exportInt8Models)
+    dependsOn(exportInt8Models, fetchMobileClipOnnx)
 }
 
 // Fail build if any unexpected uses-permission slips into the merged debug/release manifest.
@@ -152,6 +167,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.onnxruntime.android)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
