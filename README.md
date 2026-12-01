@@ -15,7 +15,7 @@ Recall (`org.freesilicon.recall`) indexes and searches your screenshots locally 
 ## Architecture
 
 1. **Import & Dedupe (`ImportManager`, `Sha256Hasher`)** — Streams incoming URIs through SHA-256 deduplication and reserves a monotonic `import_generation` in SQLite.
-2. **Bundled INT8 Encoders & Zero-Permission OCR (`Int8DualTowerEncoder`, `BitmapOcrExtractor`, `:models_pack`)** — Play Asset Delivery install-time pack (`dual_tower_int8.rcl1` + `ocr_glyphs_int8.rcl1`, deterministically generated at build time by `scripts/export-int8-models.py`) provides 512-d INT8 dual-tower embeddings and light/dark-aware on-device OCR with normalized bounding boxes.
+2. **Pretrained Visual+Text Search & Zero-Permission OCR (`MobileClipOnnxEncoder`, `ClipBpeTokenizer`, `BitmapOcrExtractor`, `:models_pack`)** — Play Asset Delivery install-time pack bundles SHA-256-verified pretrained `MobileCLIP-S0` INT8 ONNX vision+text encoders (`11 MB` vision + `41 MB` text + CLIP BPE tokenizer, fetched at build time by `scripts/fetch-mobileclip-onnx.sh` on 16 KiB-aligned zero-permission `onnxruntime-android:1.25.0`) alongside `ocr_glyphs_int8.rcl1` for both visual object/item search and light/dark-aware on-device OCR.
 3. **FreeSched Hardware Telemetry & 8-Image Calibration (`FreeSchedEngine`)** — Discovers NNAPI accelerators (`google-edgetpu`, `qti-htp`/`qti-dsp`, `mtk-neuron`/`mtk-mdla`) via `freesilicon/freesched` and runs an apples-to-apples 8-image 2-layer FFN calibration (`64 -> 128 -> 64`) on CPU vs FreeSched AHB+NNAPI without faking NPU speedup on fallback.
 4. **Hybrid Store (`RecallDatabase`)** — Combines SQLite `fts5` (`bm25`) lexical search with quantized 512-d INT8 cosine similarity and normalized OCR bounding boxes.
 5. **3-Screen Jetpack Compose UI** —

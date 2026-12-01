@@ -144,9 +144,9 @@ class RecallDatabase(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            // Days 3-5 switched to Int8DualTowerEncoder + BitmapOcrExtractor; drop incompatible
-            // v1 embeddings and mark existing indexed rows INDEXING so they re-index from stored images.
+        if (oldVersion < 4) {
+            // Embedding space upgraded (v2 INT8 projection -> v4 MobileCLIP-S0 ONNX NEON);
+            // drop incompatible embeddings and mark existing indexed rows INDEXING so they re-index.
             db.execSQL("DELETE FROM embeddings")
             db.execSQL("UPDATE screenshots SET status = '${ScreenshotStatus.INDEXING.name}' WHERE status = '${ScreenshotStatus.INDEXED.name}'")
         }
@@ -524,6 +524,8 @@ class RecallDatabase(
         val tokens = query.lowercase(Locale.ROOT)
             .split(Regex("[^a-z0-9]+"))
             .filter { it.length >= 2 }
+        val topSem = semanticScores.values.maxOrNull() ?: 0f
+        val adaptiveSemFloor = maxOf(SEMANTIC_MATCH_THRESHOLD, topSem * SEMANTIC_TOP_RATIO)
 
         return all.mapNotNull { rec ->
             val lex = lexicalScores[rec.id] ?: 0f
@@ -536,7 +538,7 @@ class RecallDatabase(
                 0f
             }
             val score = (0.50f * lex + 0.50f * sem + exactBonus).coerceIn(0f, 1f)
-            if (lex <= 0f && exactBonus <= 0f && sem < 0.22f) {
+            if (lex <= 0f && exactBonus <= 0f && sem < adaptiveSemFloor) {
                 return@mapNotNull null
             }
 
@@ -679,7 +681,9 @@ class RecallDatabase(
 
     companion object {
         private const val DEFAULT_DB_NAME = "recall.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 4
         private const val MODE_0600 = 384 // 0600 octal
+        private const val SEMANTIC_MATCH_THRESHOLD = 0.08f
+        private const val SEMANTIC_TOP_RATIO = 0.72f
     }
 }

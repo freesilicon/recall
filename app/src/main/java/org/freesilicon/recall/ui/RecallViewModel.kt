@@ -10,6 +10,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +22,7 @@ import org.freesilicon.recall.engine.BitmapOcrExtractor
 import org.freesilicon.recall.engine.FreeSchedBackendProbe
 import org.freesilicon.recall.engine.FreeSchedEngine
 import org.freesilicon.recall.engine.Int8DualTowerEncoder
+import org.freesilicon.recall.engine.MobileClipOnnxEncoder
 import org.freesilicon.recall.engine.ModelPackLoader
 import org.freesilicon.recall.engine.OcrExtractor
 import org.freesilicon.recall.engine.VisionTextEncoder
@@ -54,13 +56,16 @@ class RecallViewModel(application: Application) : AndroidViewModel(application) 
     private val database = RecallDatabase(application)
     private val dualTowerWeights = ModelPackLoader.loadDualTower(application)
     private val ocrGlyphPack = ModelPackLoader.loadOcrGlyphs(application)
-    private val encoder: VisionTextEncoder = Int8DualTowerEncoder(dualTowerWeights)
+    private val fallbackEncoder: VisionTextEncoder = Int8DualTowerEncoder(dualTowerWeights)
+    private val mobileClipEncoder = MobileClipOnnxEncoder(application, fallback = fallbackEncoder)
+    private val encoder: VisionTextEncoder = mobileClipEncoder
     private val ocrExtractor: OcrExtractor = BitmapOcrExtractor(ocrGlyphPack)
     private val importManager = ImportManager(application, database, encoder, ocrExtractor)
     private val backendProbe: FreeSchedBackendProbe = FreeSchedEngine(dualTowerWeights)
 
     private val _uiState = MutableStateFlow(RecallUiState())
     val uiState: StateFlow<RecallUiState> = _uiState.asStateFlow()
+    private var searchJob: Job? = null
 
     init {
         refreshSearch()
@@ -237,8 +242,9 @@ class RecallViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun refreshSearch() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val q = _uiState.value.query
+        searchJob?.cancel()
+        val q = _uiState.value.query
+        searchJob = viewModelScope.launch(Dispatchers.IO) {
             val qVec = if (q.isBlank()) {
                 encoder.encodeText("")
             } else {
@@ -247,6 +253,7 @@ class RecallViewModel(application: Application) : AndroidViewModel(application) 
             val results = database.search(q, qVec)
             val total = database.getAllScreenshots().size
             _uiState.update { state ->
+                if (state.query != q) return@update state
                 val updatedSelection = state.selectedResult?.let { sel ->
                     results.firstOrNull { it.screenshot.id == sel.screenshot.id } ?: sel
                 }
@@ -261,6 +268,7 @@ class RecallViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         super.onCleared()
+        mobileClipEncoder.close()
         database.close()
     }
 }
