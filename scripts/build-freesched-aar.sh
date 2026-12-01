@@ -57,6 +57,14 @@ fi
 printf 'sdk.dir=%s\n' "$SDK_DIR" > "$SRC_DIR/android/local.properties"
 
 GRADLE_BIN="$REPO_ROOT/gradlew"
+if [ ! -f "$REPO_ROOT/gradle/wrapper/gradle-wrapper.jar" ]; then
+  if command -v gradle >/dev/null 2>&1; then
+    gradle -p "$REPO_ROOT" wrapper --gradle-version 8.10.2
+  else
+    echo "ERROR: gradle/wrapper/gradle-wrapper.jar missing and gradle not on PATH" >&2
+    exit 1
+  fi
+fi
 if [ ! -x "$GRADLE_BIN" ]; then
   if command -v gradle >/dev/null 2>&1; then
     GRADLE_BIN="$(command -v gradle)"

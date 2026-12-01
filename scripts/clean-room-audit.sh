@@ -31,7 +31,7 @@ def list_files():
     return sorted(files)
 
 files = list_files()
-bad_exts = (".so", ".aar", ".apk", ".aab", ".ko", ".img", ".gguf", ".tflite", ".bin", ".a", ".o", ".dylib")
+bad_exts = (".so", ".aar", ".jar", ".apk", ".aab", ".ko", ".img", ".gguf", ".tflite", ".bin", ".a", ".o", ".dylib")
 
 forbidden_pats = [
     (r"/" + r"Users/", "private macOS home path"),

@@ -27,6 +27,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
       - name: Install Android NDK 27, CMake 3.22.1 & SDK 35
         run: |
           set -euo pipefail

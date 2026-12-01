@@ -20,6 +20,7 @@ local.properties
 .third_party/
 app/libs/*.aar
 app/libs/*.jar
+gradle/wrapper/gradle-wrapper.jar
 
 # Compose Preview outputs
 build/compose-preview/
