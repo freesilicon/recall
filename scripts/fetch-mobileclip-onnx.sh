@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches pinned pretrained MobileCLIP-S0 FP32 Vision + INT8 Text ONNX encoders & CLIP BPE tokenizer
+# Fetches pinned pretrained MobileCLIP-S2 FP32 Vision + INT8 Text ONNX encoders & CLIP BPE tokenizer
 # into Play Asset Delivery :models_pack with SHA-256 verification (zero binaries tracked in git).
 set -euo pipefail
 
@@ -7,7 +7,7 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="$REPO_ROOT/models_pack/src/main/assets/recall_models"
 mkdir -p "$OUT_DIR"
 
-BASE_URL="https://huggingface.co/Xenova/mobileclip_s0/resolve/main"
+BASE_URL="https://huggingface.co/Xenova/mobileclip_s2/resolve/main"
 
 sha256_file() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -48,13 +48,13 @@ fetch_pinned() {
 
 fetch_pinned \
   "onnx/vision_model.onnx" \
-  "mobileclip_s0_vision_fp32.onnx" \
-  "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0"
+  "mobileclip_s2_vision_fp32.onnx" \
+  "d28b92d7a3a6ba99bd000cce5c91678c0e279dc934c887a3785908a811872a6c"
 
 fetch_pinned \
   "onnx/text_model_int8.onnx" \
-  "mobileclip_s0_text_int8.onnx" \
-  "fc8d87978623385c17a46331ffb9cb5ab7fe8b61c513c094602b85f08edd0a0b"
+  "mobileclip_s2_text_int8.onnx" \
+  "f8aaa97cf17fbadd78b0bd6d5f6a1c57f712402cacc3055ea92c1a3331357dfe"
 
 fetch_pinned \
   "tokenizer.json" \
