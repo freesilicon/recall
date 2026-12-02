@@ -25,6 +25,7 @@ import org.freesilicon.recall.engine.Int8DualTowerEncoder
 import org.freesilicon.recall.engine.MobileClipOnnxEncoder
 import org.freesilicon.recall.engine.ModelPackLoader
 import org.freesilicon.recall.engine.OcrExtractor
+import org.freesilicon.recall.engine.PaddleOcrOnnxExtractor
 import org.freesilicon.recall.engine.VisionTextEncoder
 import org.freesilicon.recall.imports.ImportManager
 import org.freesilicon.recall.model.HardwareTelemetrySnapshot
@@ -59,9 +60,10 @@ class RecallViewModel(application: Application) : AndroidViewModel(application) 
     private val fallbackEncoder: VisionTextEncoder = Int8DualTowerEncoder(dualTowerWeights)
     private val mobileClipEncoder = MobileClipOnnxEncoder(application, fallback = fallbackEncoder)
     private val encoder: VisionTextEncoder = mobileClipEncoder
-    private val ocrExtractor: OcrExtractor = BitmapOcrExtractor(ocrGlyphPack)
+    private val paddleOcrExtractor = PaddleOcrOnnxExtractor(application, fallback = BitmapOcrExtractor(ocrGlyphPack))
+    private val ocrExtractor: OcrExtractor = paddleOcrExtractor
     private val importManager = ImportManager(application, database, encoder, ocrExtractor)
-    private val backendProbe: FreeSchedBackendProbe = FreeSchedEngine(dualTowerWeights)
+    private val backendProbe: FreeSchedBackendProbe = FreeSchedEngine(dualTowerWeights, application)
 
     private val _uiState = MutableStateFlow(RecallUiState())
     val uiState: StateFlow<RecallUiState> = _uiState.asStateFlow()
@@ -269,6 +271,7 @@ class RecallViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         mobileClipEncoder.close()
+        paddleOcrExtractor.close()
         database.close()
     }
 }

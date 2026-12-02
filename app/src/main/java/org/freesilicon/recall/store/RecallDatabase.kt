@@ -144,9 +144,9 @@ class RecallDatabase(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 4) {
-            // Embedding space upgraded (v2 INT8 projection -> v4 MobileCLIP-S0 ONNX NEON);
-            // drop incompatible embeddings and mark existing indexed rows INDEXING so they re-index.
+        if (oldVersion < 5) {
+            // Upgraded to PP-OCRv4 ONNX + MobileCLIP-S0; drop old embeddings and mark existing
+            // indexed rows INDEXING so they re-index with real OCR text, boxes, and CLIP vectors.
             db.execSQL("DELETE FROM embeddings")
             db.execSQL("UPDATE screenshots SET status = '${ScreenshotStatus.INDEXING.name}' WHERE status = '${ScreenshotStatus.INDEXED.name}'")
         }
@@ -681,7 +681,7 @@ class RecallDatabase(
 
     companion object {
         private const val DEFAULT_DB_NAME = "recall.db"
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
         private const val MODE_0600 = 384 // 0600 octal
         private const val SEMANTIC_MATCH_THRESHOLD = 0.08f
         private const val SEMANTIC_TOP_RATIO = 0.72f

@@ -24,6 +24,7 @@ gradle/wrapper/gradle-wrapper.jar
 models_pack/src/main/assets/recall_models/*.rcl1
 models_pack/src/main/assets/recall_models/*.onnx
 models_pack/src/main/assets/recall_models/mobileclip_s0_tokenizer.json
+models_pack/src/main/assets/recall_models/ppocr_en_dict.txt
 
 # Compose Preview outputs
 build/compose-preview/

@@ -32,6 +32,9 @@ val fetchMobileClipOnnx by tasks.registering(Exec::class) {
         rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_vision_int8.onnx"),
         rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_text_int8.onnx"),
         rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_tokenizer.json"),
+        rootProject.file("models_pack/src/main/assets/recall_models/ppocr_en_det.onnx"),
+        rootProject.file("models_pack/src/main/assets/recall_models/ppocr_en_rec.onnx"),
+        rootProject.file("models_pack/src/main/assets/recall_models/ppocr_en_dict.txt"),
     )
 }
 

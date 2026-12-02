@@ -10,6 +10,7 @@ import org.freesilicon.recall.engine.FreeSchedEngine
 import org.freesilicon.recall.engine.Int8DualTowerEncoder
 import org.freesilicon.recall.engine.MobileClipOnnxEncoder
 import org.freesilicon.recall.engine.ModelPackLoader
+import org.freesilicon.recall.engine.PaddleOcrOnnxExtractor
 import org.freesilicon.recall.engine.VectorMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -169,6 +170,32 @@ class Int8EncoderAndOcrTest {
         assertEquals(1.0f, nchw[0], 0.01f)
         assertEquals(128f / 255f, nchw[plane], 0.01f)
         assertEquals(0.0f, nchw[2 * plane], 0.01f)
+    }
+
+    @Test
+    fun paddleOcrCtcDecoderAndDbNetBoxExtractorWorkDeterministically() {
+        val dict = listOf("W", "I", "F", "4", "8")
+        // Sequence: [blank, W, W, blank, I, F, I, space, 4, 8] -> "WIFI 48"
+        val steps = intArrayOf(0, 1, 1, 0, 2, 3, 2, 6, 4, 5)
+        val logits = Array(steps.size) { t ->
+            FloatArray(dict.size + 2) { c -> if (c == steps[t]) 10f else -2f }
+        }
+        assertEquals("WIFI 48", PaddleOcrOnnxExtractor.decodeCtc(logits, dict))
+
+        // Synthetic 64x64 DBNet probability map with a single crisp text region at [10..40, 20..28]
+        val w = 64
+        val h = 64
+        val prob = FloatArray(w * h)
+        for (y in 20..28) {
+            for (x in 10..40) {
+                prob[y * w + x] = 0.85f
+            }
+        }
+        val boxes = PaddleOcrOnnxExtractor.extractBoxesFromProbMap(prob, w, h)
+        assertEquals(1, boxes.size)
+        val b = boxes[0]
+        assertTrue(b.left in 0f..0.2f && b.right in 0.6f..1f)
+        assertTrue(b.top in 0.1f..0.35f && b.bottom in 0.4f..0.7f)
     }
 
     private fun renderTextBitmap(
