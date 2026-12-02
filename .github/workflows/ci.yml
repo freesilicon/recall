@@ -50,8 +50,8 @@ jobs:
       - name: Build pinned FreeSched 16 KiB AAR
         run: ./scripts/build-freesched-aar.sh
 
-      - name: Run unit tests, assembleDebug & bundleDebug (with :models_pack)
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug bundleDebug
+      - name: Run unit tests, assembleDebug, bundleDebug & bundleRelease (with :models_pack)
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug bundleDebug bundleRelease
 
       - name: Verify zero platform permissions in merged manifest & APK
         run: ./scripts/check-zero-permissions.sh app/build/outputs/apk/debug/app-debug.apk
@@ -59,10 +59,14 @@ jobs:
       - name: Verify 16 KiB PT_LOAD 0x4000 & zipalign -P 16 on APK
         run: ./scripts/check-16k-alignment.sh app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Verify INT8 model packs in AAB (:models_pack) and debug APK
+      - name: Verify model packs in debug & release AABs (:models_pack) and debug APK
         run: |
           set -euo pipefail
-          for f in dual_tower_int8.rcl1 ocr_glyphs_int8.rcl1 mobileclip_s0_vision_int8.onnx mobileclip_s0_text_int8.onnx mobileclip_s0_tokenizer.json ppocr_en_det.onnx ppocr_en_rec.onnx ppocr_en_dict.txt; do
-            unzip -l app/build/outputs/bundle/debug/app-debug.aab | grep -q "models_pack/assets/recall_models/$f"
-            unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -q "recall_models/$f"
+          DEBUG_AAB_LIST="$(unzip -Z1 app/build/outputs/bundle/debug/app-debug.aab)"
+          RELEASE_AAB_LIST="$(unzip -Z1 app/build/outputs/bundle/release/app-release.aab)"
+          DEBUG_APK_LIST="$(unzip -Z1 app/build/outputs/apk/debug/app-debug.apk)"
+          for f in dual_tower_int8.rcl1 ocr_glyphs_int8.rcl1 mobileclip_s0_vision_fp16.onnx mobileclip_s0_text_int8.onnx mobileclip_s0_tokenizer.json ppocr_en_det.onnx ppocr_en_rec.onnx ppocr_en_dict.txt; do
+            grep -Fq "models_pack/assets/recall_models/$f" <<< "$DEBUG_AAB_LIST"
+            grep -Fq "models_pack/assets/recall_models/$f" <<< "$RELEASE_AAB_LIST"
+            grep -Fq "recall_models/$f" <<< "$DEBUG_APK_LIST"
           done
