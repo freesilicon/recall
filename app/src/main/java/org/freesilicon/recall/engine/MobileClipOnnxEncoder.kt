@@ -105,29 +105,18 @@ class MobileClipOnnxEncoder(
     ): QuantizedVector {
         if (!ensureInitialized()) return fallback.encodeImageAndText(bitmap, ocrText, displayName)
         return try {
-            val imgEmbed = if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
-                runVisionTower(bitmap)?.also { l2Normalize(it) }
-            } else {
-                null
-            }
-            val txtEmbed = if (ocrText.isNotBlank()) {
-                runTextTower(ocrText)?.also { l2Normalize(it) }
-            } else {
-                null
-            }
-
-            val combined = when {
-                imgEmbed != null && txtEmbed != null -> FloatArray(VectorMath.EMBEDDING_DIM) { i ->
-                    0.78f * imgEmbed[i] + 0.22f * txtEmbed[i]
-                }
-                imgEmbed != null -> imgEmbed
-                txtEmbed != null -> txtEmbed
+            // Keep the vision embedding strictly in the CLIP image cone (no OCR text-cone blend)
+            // so pure photos and text-heavy screenshots are ranked apples-to-apples by visual
+            // cosine similarity, while OCR text is searched via SQLite FTS5 BM25.
+            val embed = when {
+                bitmap != null && bitmap.width > 0 && bitmap.height > 0 -> runVisionTower(bitmap)
+                ocrText.isNotBlank() -> runTextTower(ocrText)
                 displayName.isNotBlank() -> runTextTower(displayName)
                 else -> null
             } ?: return fallback.encodeImageAndText(bitmap, ocrText, displayName)
 
-            l2Normalize(combined)
-            VectorMath.quantize(combined)
+            l2Normalize(embed)
+            VectorMath.quantize(embed)
         } catch (t: Throwable) {
             Log.w(TAG, "encodeImageAndText failed: ${t.javaClass.simpleName}: ${t.message}")
             fallback.encodeImageAndText(bitmap, ocrText, displayName)
