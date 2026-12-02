@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.system.Os
 import android.util.Log
 import java.io.File
@@ -16,14 +17,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Pretrained MobileCLIP-S0 FP32 Vision + INT8 Text encoder backed by ONNX Runtime (`16 KiB`
- * aligned, `0` permissions) packaged inside `:models_pack`.
+ * Pretrained MobileCLIP-S2 FP32 Vision + 12-layer INT8 Text encoder backed by ONNX Runtime
+ * (`16 KiB` aligned, `0` permissions) packaged inside `:models_pack`.
  *
- * Uses FP32 for the reparameterized MobileCLIP-S0 vision backbone (dynamic INT8 severely degrades
- * zero-shot image embeddings and ARM64 CPU EP FP16 can underflow/zero outputs) and INT8 for the
- * text tower, enabling accurate zero-shot visual concept search (e.g. "phone", "dog", "car",
- * "blue van") alongside PP-OCRv4 text search.
- * Falls back cleanly to `Int8DualTowerEncoder` on hosts where Android ORT JNI is unavailable.
+ * Uses FP32 for the reparameterized MobileCLIP-S2 vision backbone (dynamic INT8 severely degrades
+ * zero-shot image embeddings and ARM64 CPU EP FP16 can underflow/zero outputs) and averages
+ * center-crop + full-frame letterbox views on non-square photos so off-center subjects are not
+ * clipped. Falls back cleanly to `Int8DualTowerEncoder` when Android ORT JNI is unavailable.
  */
 class MobileClipOnnxEncoder(
     context: Context,
@@ -51,13 +51,17 @@ class MobileClipOnnxEncoder(
             if (initialized) return isMobileClipActive
             try {
                 val tok = ClipBpeTokenizer.load(appContext) ?: return false
-                val visionFile = materializeModelFile(VISION_MODEL_ASSET, "mobileclip_s0_vision_fp32.onnx")
+                val visionFile = materializeModelFile(VISION_MODEL_ASSET, "mobileclip_s2_vision_fp32.onnx")
                     ?: return false
-                val textFile = materializeModelFile(TEXT_MODEL_ASSET, "mobileclip_s0_text_int8.onnx")
+                val textFile = materializeModelFile(TEXT_MODEL_ASSET, "mobileclip_s2_text_int8.onnx")
                     ?: return false
-                // Remove legacy INT8/FP16 vision cache files from earlier installs if present.
-                File(visionFile.parentFile, "mobileclip_s0_vision_int8.onnx").delete()
-                File(visionFile.parentFile, "mobileclip_s0_vision_fp16.onnx").delete()
+                // Remove legacy MobileCLIP-S0 cache files from earlier installs if present.
+                listOf(
+                    "mobileclip_s0_vision_int8.onnx",
+                    "mobileclip_s0_vision_fp16.onnx",
+                    "mobileclip_s0_vision_fp32.onnx",
+                    "mobileclip_s0_text_int8.onnx",
+                ).forEach { legacy -> File(visionFile.parentFile, legacy).delete() }
 
                 val ortEnv = OrtEnvironment.getEnvironment()
                 val vSess = createSession(ortEnv, visionFile.absolutePath)
@@ -68,7 +72,7 @@ class MobileClipOnnxEncoder(
                 textSession = tSess
                 tokenizer = tok
                 isMobileClipActive = true
-                Log.i(TAG, "MobileCLIP-S0 ONNX initialized cleanly (vision + text)")
+                Log.i(TAG, "MobileCLIP-S2 ONNX initialized cleanly (FP32 vision + 12L INT8 text)")
             } catch (t: Throwable) {
                 Log.w(TAG, "MobileCLIP-S0 init failed, using fallback: ${t.javaClass.simpleName}: ${t.message}")
                 closeSessionsQuietly()
@@ -152,9 +156,26 @@ class MobileClipOnnxEncoder(
     }
 
     private fun runVisionTower(bitmap: Bitmap): FloatArray? {
+        val centerEmbed = runVisionTensor(preprocessImage(bitmap)) ?: return null
+        val sw = bitmap.width.coerceAtLeast(1)
+        val sh = bitmap.height.coerceAtLeast(1)
+        val aspect = maxOf(sw, sh).toFloat() / minOf(sw, sh).toFloat()
+        if (aspect <= MULTICROP_ASPECT_THRESHOLD) {
+            return centerEmbed
+        }
+        val fullFrameEmbed = runVisionTensor(preprocessImageLetterbox(bitmap)) ?: return centerEmbed
+        l2Normalize(centerEmbed)
+        l2Normalize(fullFrameEmbed)
+        val blended = FloatArray(VectorMath.EMBEDDING_DIM)
+        for (i in blended.indices) {
+            blended[i] = CENTER_CROP_WEIGHT * centerEmbed[i] + FULL_FRAME_WEIGHT * fullFrameEmbed[i]
+        }
+        return blended
+    }
+
+    private fun runVisionTensor(nchw: FloatArray): FloatArray? {
         val ortEnv = env ?: return null
         val sess = visionSession ?: return null
-        val nchw = preprocessImage(bitmap)
         val inputName = sess.inputNames.firstOrNull() ?: "pixel_values"
         val shape = longArrayOf(1L, 3L, IMAGE_SIZE.toLong(), IMAGE_SIZE.toLong())
         OnnxTensor.createTensor(ortEnv, FloatBuffer.wrap(nchw), shape).use { tensor ->
@@ -202,7 +223,35 @@ class MobileClipOnnxEncoder(
         val pixels = IntArray(IMAGE_SIZE * IMAGE_SIZE)
         resized.getPixels(pixels, 0, IMAGE_SIZE, cropX, cropY, IMAGE_SIZE, IMAGE_SIZE)
         if (resized !== src) resized.recycle()
+        return pixelsToNchw(pixels)
+    }
 
+    /**
+     * Full-frame aspect-preserving letterbox preprocessor: scales longest edge to 256 and
+     * centers on a neutral mid-gray (`RGB 128,128,128`) canvas so tall/wide phone photos and
+     * screenshots never lose off-center subjects to center-cropping.
+     */
+    internal fun preprocessImageLetterbox(src: Bitmap): FloatArray {
+        val sw = src.width.coerceAtLeast(1)
+        val sh = src.height.coerceAtLeast(1)
+        val scale = IMAGE_SIZE.toFloat() / maxOf(sw, sh).toFloat()
+        val dstW = (sw * scale).roundToInt().coerceIn(1, IMAGE_SIZE)
+        val dstH = (sh * scale).roundToInt().coerceIn(1, IMAGE_SIZE)
+        val left = (IMAGE_SIZE - dstW) / 2
+        val top = (IMAGE_SIZE - dstH) / 2
+
+        val scaled = if (dstW == sw && dstH == sh) {
+            src
+        } else {
+            Bitmap.createScaledBitmap(src, dstW, dstH, true)
+        }
+        val pixels = IntArray(IMAGE_SIZE * IMAGE_SIZE) { Color.rgb(128, 128, 128) }
+        scaled.getPixels(pixels, top * IMAGE_SIZE + left, IMAGE_SIZE, 0, 0, dstW, dstH)
+        if (scaled !== src) scaled.recycle()
+        return pixelsToNchw(pixels)
+    }
+
+    private fun pixelsToNchw(pixels: IntArray): FloatArray {
         val planeSize = IMAGE_SIZE * IMAGE_SIZE
         val out = FloatArray(3 * planeSize)
         val inv255 = 1f / 255f
@@ -284,9 +333,12 @@ class MobileClipOnnxEncoder(
 
     companion object {
         private const val TAG = "RecallMobileClip"
-        const val VISION_MODEL_ASSET = "recall_models/mobileclip_s0_vision_fp32.onnx"
-        const val TEXT_MODEL_ASSET = "recall_models/mobileclip_s0_text_int8.onnx"
+        const val VISION_MODEL_ASSET = "recall_models/mobileclip_s2_vision_fp32.onnx"
+        const val TEXT_MODEL_ASSET = "recall_models/mobileclip_s2_text_int8.onnx"
         const val IMAGE_SIZE = 256
+        private const val MULTICROP_ASPECT_THRESHOLD = 1.15f
+        private const val CENTER_CROP_WEIGHT = 0.60f
+        private const val FULL_FRAME_WEIGHT = 0.40f
         private const val MODE_0600 = 384
         private const val MODE_0700 = 448
 

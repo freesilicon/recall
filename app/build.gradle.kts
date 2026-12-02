@@ -29,8 +29,8 @@ val fetchMobileClipOnnx by tasks.registering(Exec::class) {
     commandLine("bash", "scripts/fetch-mobileclip-onnx.sh")
     inputs.file(rootProject.file("scripts/fetch-mobileclip-onnx.sh"))
     outputs.files(
-        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_vision_fp32.onnx"),
-        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_text_int8.onnx"),
+        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s2_vision_fp32.onnx"),
+        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s2_text_int8.onnx"),
         rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_tokenizer.json"),
         rootProject.file("models_pack/src/main/assets/recall_models/ppocr_en_det.onnx"),
         rootProject.file("models_pack/src/main/assets/recall_models/ppocr_en_rec.onnx"),

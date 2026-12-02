@@ -144,8 +144,8 @@ class RecallDatabase(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 8) {
-            // Upgraded to FP32 MobileCLIP-S0 vision embeddings + EXIF-upright camera orientation;
+        if (oldVersion < 9) {
+            // Upgraded to MobileCLIP-S2 FP32 multi-crop vision + 12-layer text embeddings;
             // drop old embeddings and mark existing indexed rows INDEXING to re-index cleanly.
             db.execSQL("DELETE FROM embeddings")
             db.execSQL("UPDATE screenshots SET status = '${ScreenshotStatus.INDEXING.name}' WHERE status = '${ScreenshotStatus.INDEXED.name}'")
@@ -688,7 +688,7 @@ class RecallDatabase(
 
     companion object {
         private const val DEFAULT_DB_NAME = "recall.db"
-        private const val DB_VERSION = 8
+        private const val DB_VERSION = 9
         private const val MODE_0600 = 384 // 0600 octal
         private const val SEMANTIC_MATCH_THRESHOLD = 0.17f
         private const val SEMANTIC_TOP_RATIO = 0.80f

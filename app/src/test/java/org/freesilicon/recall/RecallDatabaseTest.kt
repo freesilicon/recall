@@ -251,4 +251,23 @@ class RecallDatabaseTest {
         assertEquals(20, unchanged.width)
         assertEquals(40, unchanged.height)
     }
+
+    @Test
+    fun letterboxPreprocessorPreservesFullFrameWithNeutralGrayBars() {
+        val tall = Bitmap.createBitmap(100, 400, Bitmap.Config.ARGB_8888)
+        tall.eraseColor(android.graphics.Color.RED)
+        val clip = MobileClipOnnxEncoder(context, encoder)
+        val nchw = clip.preprocessImageLetterbox(tall)
+        val plane = MobileClipOnnxEncoder.IMAGE_SIZE * MobileClipOnnxEncoder.IMAGE_SIZE
+        assertEquals(3 * plane, nchw.size)
+        // Top-left corner (0,0) is inside the left letterbox bar -> neutral gray (~128/255).
+        assertTrue(nchw[0] in 0.45f..0.55f)
+        assertTrue(nchw[plane] in 0.45f..0.55f)
+        assertTrue(nchw[2 * plane] in 0.45f..0.55f)
+        // Center pixel (128,128) is inside the red image -> R ~ 1.0, G ~ 0.0, B ~ 0.0.
+        val centerIdx = 128 * MobileClipOnnxEncoder.IMAGE_SIZE + 128
+        assertTrue(nchw[centerIdx] > 0.9f)
+        assertTrue(nchw[plane + centerIdx] < 0.1f)
+        assertTrue(nchw[2 * plane + centerIdx] < 0.1f)
+    }
 }
