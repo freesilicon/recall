@@ -12,6 +12,7 @@ import org.freesilicon.recall.engine.MobileClipOnnxEncoder
 import org.freesilicon.recall.engine.ModelPackLoader
 import org.freesilicon.recall.engine.PaddleOcrOnnxExtractor
 import org.freesilicon.recall.engine.VectorMath
+import org.freesilicon.recall.store.RecallDatabase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -196,6 +197,17 @@ class Int8EncoderAndOcrTest {
         val b = boxes[0]
         assertTrue(b.left in 0f..0.2f && b.right in 0.6f..1f)
         assertTrue(b.top in 0.1f..0.35f && b.bottom in 0.4f..0.7f)
+    }
+
+    @Test
+    fun queryIntentClassifierDistinguishesCodesFromVisualDescriptions() {
+        assertTrue(RecallDatabase.isCodeOrIdentifierQuery("4829"))
+        assertTrue(RecallDatabase.isCodeOrIdentifierQuery("1Z999AA10123456784"))
+        assertTrue(RecallDatabase.isCodeOrIdentifierQuery("$27.50"))
+        assertTrue(RecallDatabase.isCodeOrIdentifierQuery("Gate B14"))
+        assertFalse(RecallDatabase.isCodeOrIdentifierQuery("blue van"))
+        assertFalse(RecallDatabase.isCodeOrIdentifierQuery("misty lake"))
+        assertFalse(RecallDatabase.isCodeOrIdentifierQuery("coffee receipt"))
     }
 
     private fun renderTextBitmap(

@@ -144,9 +144,9 @@ class RecallDatabase(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 5) {
-            // Upgraded to PP-OCRv4 ONNX + MobileCLIP-S0; drop old embeddings and mark existing
-            // indexed rows INDEXING so they re-index with real OCR text, boxes, and CLIP vectors.
+        if (oldVersion < 6) {
+            // Upgraded to pure-visual MobileCLIP-S0 embeddings (modality-gap fix) + PP-OCRv4;
+            // drop old mixed embeddings and mark existing indexed rows INDEXING to re-index cleanly.
             db.execSQL("DELETE FROM embeddings")
             db.execSQL("UPDATE screenshots SET status = '${ScreenshotStatus.INDEXING.name}' WHERE status = '${ScreenshotStatus.INDEXED.name}'")
         }
@@ -524,6 +524,8 @@ class RecallDatabase(
         val tokens = query.lowercase(Locale.ROOT)
             .split(Regex("[^a-z0-9]+"))
             .filter { it.length >= 2 }
+        val isCodeQuery = isCodeOrIdentifierQuery(query)
+        val hasLexicalHit = lexicalScores.isNotEmpty()
         val topSem = semanticScores.values.maxOrNull() ?: 0f
         val adaptiveSemFloor = maxOf(SEMANTIC_MATCH_THRESHOLD, topSem * SEMANTIC_TOP_RATIO)
 
@@ -537,10 +539,20 @@ class RecallDatabase(
             } else {
                 0f
             }
-            val score = (0.50f * lex + 0.50f * sem + exactBonus).coerceIn(0f, 1f)
+            // For digit/code/ID queries ("4829", "1Z999...", "$27.50") with lexical hits,
+            // suppress unrelated visual-only noise.
+            if (isCodeQuery && hasLexicalHit && lex <= 0f && exactBonus <= 0f) {
+                return@mapNotNull null
+            }
             if (lex <= 0f && exactBonus <= 0f && sem < adaptiveSemFloor) {
                 return@mapNotNull null
             }
+
+            // Calibrate CLIP cross-modal cosine (~0.08..0.34) into [0, 1] display confidence.
+            val semCalibrated = ((sem - 0.05f) / 0.28f).coerceIn(0f, 1f)
+            val lexWeight = if (isCodeQuery) 0.72f else 0.38f
+            val semWeight = 1f - lexWeight
+            val score = (lexWeight * lex + semWeight * semCalibrated + exactBonus).coerceIn(0f, 1f)
 
             val matchedBox = rec.ocrBoxes.firstOrNull { box ->
                 val lower = box.text.lowercase(Locale.ROOT)
@@ -681,9 +693,16 @@ class RecallDatabase(
 
     companion object {
         private const val DEFAULT_DB_NAME = "recall.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
         private const val MODE_0600 = 384 // 0600 octal
         private const val SEMANTIC_MATCH_THRESHOLD = 0.08f
-        private const val SEMANTIC_TOP_RATIO = 0.72f
+        private const val SEMANTIC_TOP_RATIO = 0.78f
+
+        /** Returns true for numeric/passcode/tracking/price queries where exact lexical recall dominates. */
+        internal fun isCodeOrIdentifierQuery(query: String): Boolean {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) return false
+            return trimmed.any { it.isDigit() } || trimmed.startsWith("$") || trimmed.startsWith("#")
+        }
     }
 }
