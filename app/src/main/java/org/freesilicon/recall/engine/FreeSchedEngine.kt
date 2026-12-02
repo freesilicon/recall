@@ -1,5 +1,9 @@
 package org.freesilicon.recall.engine
 
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.os.Build
 import com.freesilicon.freesched.AhbNnapiConfig
 import com.freesilicon.freesched.AhbNnapiMode
@@ -9,6 +13,7 @@ import com.freesilicon.freesched.AhbNpuVendor
 import com.freesilicon.freesched.FreeSchedAhbNnapiPipeline
 import com.freesilicon.freesched.NnapiOpLowering
 import org.freesilicon.recall.model.HardwareTelemetrySnapshot
+import kotlin.math.abs
 import kotlin.math.max
 
 interface FreeSchedBackendProbe {
@@ -26,6 +31,7 @@ interface FreeSchedBackendProbe {
  */
 class FreeSchedEngine(
     private val dualTowerWeights: DualTowerWeights? = null,
+    private val context: Context? = null,
 ) : FreeSchedBackendProbe {
 
     override fun discoverAndMeasure(): HardwareTelemetrySnapshot {
@@ -81,6 +87,7 @@ class FreeSchedEngine(
             var completed = 0
             var elapsedMs = 0.05f
             val pipeline = FreeSchedAhbNnapiPipeline.create(config, w1, null, w2, null)
+            val powerMwBefore = readBatteryPowerMw()
             val stats = pipeline.use { p ->
                 val rc = p.enterHotLoop()
                 if (rc == 0) {
@@ -103,8 +110,19 @@ class FreeSchedEngine(
                 }
                 p.stats()
             }
+            val powerMwAfter = readBatteryPowerMw()
+            val avgPowerMw = when {
+                powerMwBefore != null && powerMwAfter != null -> (powerMwBefore + powerMwAfter) * 0.5f
+                powerMwAfter != null -> powerMwAfter
+                else -> powerMwBefore
+            }
             val msPerImg = if (completed > 0) elapsedMs / completed else cpuBaselineMs
             val imgPerSec = if (msPerImg > 0f) 1000f / msPerImg else null
+            val mjPerImg = if (avgPowerMw != null && msPerImg > 0f) {
+                (avgPowerMw * msPerImg / 1000f).coerceAtLeast(0.01f)
+            } else {
+                null
+            }
 
             val vendorLabel = formatVendor(stats.activeVendor)
             val isNpu = completed == CALIBRATION_IMAGES &&
@@ -133,7 +151,7 @@ class FreeSchedEngine(
                 discoveredDevices = discoveredLabels,
                 imagesPerSec = imgPerSec,
                 msPerImage = msPerImg,
-                mjPerImage = null,
+                mjPerImage = mjPerImg,
                 gpuBaselineMsPerImage = null,
                 cpuBaselineMsPerImage = cpuBaselineMs,
                 speedupVsGpu = null,
@@ -214,6 +232,27 @@ class FreeSchedEngine(
         val elapsedMs = max(0.05f, (System.nanoTime() - startNs) / 1_000_000f)
         if (sink.isNaN()) return elapsedMs
         return elapsedMs / CALIBRATION_IMAGES
+    }
+
+    /**
+     * Reads instantaneous device power draw in milliwatts using public, zero-permission
+     * Android BatteryManager + sticky ACTION_BATTERY_CHANGED voltage. Returns null when
+     * unavailable (e.g. JVM host or zero current reading).
+     */
+    private fun readBatteryPowerMw(): Float? {
+        val ctx = context?.applicationContext ?: return null
+        return try {
+            val bm = ctx.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return null
+            val currentUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            if (currentUa == Int.MIN_VALUE || currentUa == 0) return null
+            val battIntent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val voltageMv = battIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+            if (voltageMv <= 0) return null
+            val mw = (abs(currentUa.toDouble()) * voltageMv.toDouble()) / 1_000_000.0
+            if (mw > 10.0) mw.toFloat() else null
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun formatVendor(vendor: AhbNpuVendor): String = when (vendor) {
