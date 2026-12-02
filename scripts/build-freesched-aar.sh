@@ -7,7 +7,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-FREESCHED_COMMIT="a8a80cb7207deb64ae0bdf870615940e059efba2"
+FREESCHED_COMMIT="22f08fc753cdf1fba8a1253b384483dd575ea5f7"
 FREESCHED_REPO_URL="https://github.com/freesilicon/freesched.git"
 SRC_DIR="${FREESCHED_SRC_DIR:-$REPO_ROOT/.third_party/freesched}"
 OUT_AAR="$REPO_ROOT/app/libs/freesched-android.aar"

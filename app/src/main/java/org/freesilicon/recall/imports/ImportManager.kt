@@ -4,10 +4,12 @@ import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.system.Os
 import androidx.documentfile.provider.DocumentFile
+import androidx.exifinterface.media.ExifInterface
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -141,8 +143,15 @@ class ImportManager(
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(tempFile.absolutePath, bounds)
-        val width = bounds.outWidth.coerceAtLeast(1)
-        val height = bounds.outHeight.coerceAtLeast(1)
+        val orientation = readExifOrientation(tempFile)
+        val rotated90 = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+            orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+            orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+            orientation == ExifInterface.ORIENTATION_TRANSVERSE
+        val rawW = bounds.outWidth.coerceAtLeast(1)
+        val rawH = bounds.outHeight.coerceAtLeast(1)
+        val width = if (rotated90) rawH else rawW
+        val height = if (rotated90) rawW else rawH
 
         val reservation = database.beginImport(
             contentSha256 = sha256,
@@ -242,6 +251,15 @@ class ImportManager(
             if (!imageFile.exists()) continue
             try {
                 val decoded = decodeSampledBitmap(imageFile, maxDim = 960)
+                if (decoded != null && record.thumbnailPath.isNotBlank()) {
+                    val thumbFile = File(record.thumbnailPath)
+                    val thumb = createScaledThumbnail(decoded, maxDim = 420)
+                    FileOutputStream(thumbFile).use { out ->
+                        thumb.compress(Bitmap.CompressFormat.JPEG, 86, out)
+                    }
+                    chmodOwnerOnly(thumbFile, MODE_0600)
+                    if (thumb !== decoded) thumb.recycle()
+                }
                 val ocrResult = ocrExtractor.extract(decoded, record.displayName)
                 val vector = encoder.encodeImageAndText(decoded, ocrResult.fullText, record.displayName)
                 decoded?.recycle()
@@ -284,7 +302,20 @@ class ImportManager(
             sample *= 2
         }
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+        val raw = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
+        val orientation = readExifOrientation(file)
+        return applyExifOrientation(raw, orientation)
+    }
+
+    private fun readExifOrientation(file: File): Int {
+        return try {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        } catch (_: Throwable) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
     }
 
     private fun createScaledThumbnail(src: Bitmap, maxDim: Int): Bitmap {
@@ -316,5 +347,37 @@ class ImportManager(
         private const val MAX_TREE_IMPORT_COUNT = 500
         private const val MODE_0600 = 384
         private const val MODE_0700 = 448
+
+        /**
+         * Rotates/flips a decoded camera JPEG upright according to its EXIF orientation tag
+         * so vision embeddings, OCR, and thumbnails match how the user took the photo.
+         */
+        internal fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+            val matrix = Matrix()
+            when (orientation) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                    matrix.setRotate(180f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.setRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.setRotate(-90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
+                else -> return bitmap
+            }
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) {
+                bitmap.recycle()
+            }
+            return rotated
+        }
     }
 }

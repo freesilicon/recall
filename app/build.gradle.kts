@@ -29,7 +29,7 @@ val fetchMobileClipOnnx by tasks.registering(Exec::class) {
     commandLine("bash", "scripts/fetch-mobileclip-onnx.sh")
     inputs.file(rootProject.file("scripts/fetch-mobileclip-onnx.sh"))
     outputs.files(
-        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_vision_int8.onnx"),
+        rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_vision_fp32.onnx"),
         rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_text_int8.onnx"),
         rootProject.file("models_pack/src/main/assets/recall_models/mobileclip_s0_tokenizer.json"),
         rootProject.file("models_pack/src/main/assets/recall_models/ppocr_en_det.onnx"),
@@ -169,6 +169,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.documentfile)
+    implementation(libs.androidx.exifinterface)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.onnxruntime.android)
 

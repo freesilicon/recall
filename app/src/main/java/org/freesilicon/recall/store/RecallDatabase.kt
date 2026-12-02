@@ -144,9 +144,9 @@ class RecallDatabase(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 6) {
-            // Upgraded to pure-visual MobileCLIP-S0 embeddings (modality-gap fix) + PP-OCRv4;
-            // drop old mixed embeddings and mark existing indexed rows INDEXING to re-index cleanly.
+        if (oldVersion < 8) {
+            // Upgraded to FP32 MobileCLIP-S0 vision embeddings + EXIF-upright camera orientation;
+            // drop old embeddings and mark existing indexed rows INDEXING to re-index cleanly.
             db.execSQL("DELETE FROM embeddings")
             db.execSQL("UPDATE screenshots SET status = '${ScreenshotStatus.INDEXING.name}' WHERE status = '${ScreenshotStatus.INDEXED.name}'")
         }
@@ -521,9 +521,7 @@ class RecallDatabase(
             }
         }
 
-        val tokens = query.lowercase(Locale.ROOT)
-            .split(Regex("[^a-z0-9]+"))
-            .filter { it.length >= 2 }
+        val tokens = extractSearchTokens(query)
         val isCodeQuery = isCodeOrIdentifierQuery(query)
         val hasLexicalHit = lexicalScores.isNotEmpty()
         val topSem = semanticScores.values.maxOrNull() ?: 0f
@@ -548,8 +546,9 @@ class RecallDatabase(
                 return@mapNotNull null
             }
 
-            // Calibrate CLIP cross-modal cosine (~0.08..0.34) into [0, 1] display confidence.
-            val semCalibrated = ((sem - 0.05f) / 0.28f).coerceIn(0f, 1f)
+            // Calibrate FP16 MobileCLIP cross-modal cosine (~0.17..0.32 true matches vs ~0.06..0.14 non-matches)
+            // into [0, 1] display confidence.
+            val semCalibrated = ((sem - 0.12f) / 0.20f).coerceIn(0f, 1f)
             val lexWeight = if (isCodeQuery) 0.72f else 0.38f
             val semWeight = 1f - lexWeight
             val score = (lexWeight * lex + semWeight * semCalibrated + exactBonus).coerceIn(0f, 1f)
@@ -589,11 +588,7 @@ class RecallDatabase(
     }
 
     private fun buildSafeFtsQuery(raw: String, useFts5: Boolean): String? {
-        val tokens = raw.lowercase(Locale.ROOT)
-            .split(Regex("[^a-z0-9]+"))
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(8)
+        val tokens = extractSearchTokens(raw).take(8)
         if (tokens.isEmpty()) return null
         return if (useFts5) {
             tokens.joinToString(" OR ") { "\"$it\"*" }
@@ -693,10 +688,30 @@ class RecallDatabase(
 
     companion object {
         private const val DEFAULT_DB_NAME = "recall.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 8
         private const val MODE_0600 = 384 // 0600 octal
-        private const val SEMANTIC_MATCH_THRESHOLD = 0.08f
-        private const val SEMANTIC_TOP_RATIO = 0.78f
+        private const val SEMANTIC_MATCH_THRESHOLD = 0.17f
+        private const val SEMANTIC_TOP_RATIO = 0.80f
+
+        private val DOMAIN_STOPWORDS = setOf(
+            "a", "an", "the", "of", "in", "on", "at", "to", "for", "with", "my", "our",
+            "photo", "photos", "picture", "pictures", "image", "images",
+            "screenshot", "screenshots",
+        )
+
+        /**
+         * Extracts normalized search tokens while scrubbing generic domain stopwords
+         * (e.g. "photo of a dog" -> ["dog"]) so lexical FTS5 matches focus on real content.
+         * Falls back to unfiltered tokens if the query contains only stopwords.
+         */
+        internal fun extractSearchTokens(raw: String): List<String> {
+            val all = raw.lowercase(Locale.ROOT)
+                .split(Regex("[^a-z0-9]+"))
+                .filter { it.isNotBlank() }
+                .distinct()
+            val filtered = all.filter { it !in DOMAIN_STOPWORDS && it.length >= 2 }
+            return if (filtered.isNotEmpty()) filtered else all
+        }
 
         /** Returns true for numeric/passcode/tracking/price queries where exact lexical recall dominates. */
         internal fun isCodeOrIdentifierQuery(query: String): Boolean {

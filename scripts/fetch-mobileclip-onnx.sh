@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fetches pinned pretrained MobileCLIP-S0 INT8 ONNX vision+text encoders & CLIP BPE tokenizer
+# Fetches pinned pretrained MobileCLIP-S0 FP32 Vision + INT8 Text ONNX encoders & CLIP BPE tokenizer
 # into Play Asset Delivery :models_pack with SHA-256 verification (zero binaries tracked in git).
 set -euo pipefail
 
@@ -47,9 +47,9 @@ fetch_pinned() {
 }
 
 fetch_pinned \
-  "onnx/vision_model_int8.onnx" \
-  "mobileclip_s0_vision_int8.onnx" \
-  "7a1b45f57fb9f3cde9d325759883e9451d7281336caeb9c576ae918e72080f0b"
+  "onnx/vision_model.onnx" \
+  "mobileclip_s0_vision_fp32.onnx" \
+  "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0"
 
 fetch_pinned \
   "onnx/text_model_int8.onnx" \

@@ -1,8 +1,12 @@
 package org.freesilicon.recall
 
 import android.content.Context
+import android.graphics.Bitmap
+import androidx.exifinterface.media.ExifInterface
 import androidx.test.core.app.ApplicationProvider
 import org.freesilicon.recall.engine.LocalDeterministicEncoder
+import org.freesilicon.recall.engine.MobileClipOnnxEncoder
+import org.freesilicon.recall.imports.ImportManager
 import org.freesilicon.recall.model.OcrBox
 import org.freesilicon.recall.model.ScreenshotStatus
 import org.freesilicon.recall.store.BeginImportResult
@@ -210,5 +214,41 @@ class RecallDatabaseTest {
         db.writableDatabase
         val dbFile: File = context.getDatabasePath("test_recall.db")
         assertTrue(dbFile.exists())
+    }
+
+    @Test
+    fun domainStopwordScrubbingAndPromptFramingWorkCleanly() {
+        assertEquals(listOf("dog"), RecallDatabase.extractSearchTokens("photo of a dog"))
+        assertEquals(listOf("blue", "van"), RecallDatabase.extractSearchTokens("screenshot of my blue van"))
+        assertEquals(listOf("screenshot"), RecallDatabase.extractSearchTokens("screenshot"))
+
+        assertEquals(
+            listOf("phone", "a photo of a phone"),
+            MobileClipOnnxEncoder.buildVisualPrompts("phone"),
+        )
+        assertEquals(
+            listOf("the red car", "a photo of the red car"),
+            MobileClipOnnxEncoder.buildVisualPrompts("the red car"),
+        )
+        assertEquals(
+            listOf("4829"),
+            MobileClipOnnxEncoder.buildVisualPrompts("4829"),
+        )
+        assertEquals(
+            listOf("a photo of a dog"),
+            MobileClipOnnxEncoder.buildVisualPrompts("a photo of a dog"),
+        )
+    }
+
+    @Test
+    fun exifOrientationRotatesPortraitCameraBitmapsUpright() {
+        val landscape = Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888)
+        val rotated = ImportManager.applyExifOrientation(landscape, ExifInterface.ORIENTATION_ROTATE_90)
+        assertEquals(20, rotated.width)
+        assertEquals(40, rotated.height)
+
+        val unchanged = ImportManager.applyExifOrientation(rotated, ExifInterface.ORIENTATION_NORMAL)
+        assertEquals(20, unchanged.width)
+        assertEquals(40, unchanged.height)
     }
 }
