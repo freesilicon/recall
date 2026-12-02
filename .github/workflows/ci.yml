@@ -65,7 +65,7 @@ jobs:
           DEBUG_AAB_LIST="$(unzip -Z1 app/build/outputs/bundle/debug/app-debug.aab)"
           RELEASE_AAB_LIST="$(unzip -Z1 app/build/outputs/bundle/release/app-release.aab)"
           DEBUG_APK_LIST="$(unzip -Z1 app/build/outputs/apk/debug/app-debug.apk)"
-          for f in dual_tower_int8.rcl1 ocr_glyphs_int8.rcl1 mobileclip_s0_vision_fp16.onnx mobileclip_s0_text_int8.onnx mobileclip_s0_tokenizer.json ppocr_en_det.onnx ppocr_en_rec.onnx ppocr_en_dict.txt; do
+          for f in dual_tower_int8.rcl1 ocr_glyphs_int8.rcl1 mobileclip_s0_vision_fp32.onnx mobileclip_s0_text_int8.onnx mobileclip_s0_tokenizer.json ppocr_en_det.onnx ppocr_en_rec.onnx ppocr_en_dict.txt; do
             grep -Fq "models_pack/assets/recall_models/$f" <<< "$DEBUG_AAB_LIST"
             grep -Fq "models_pack/assets/recall_models/$f" <<< "$RELEASE_AAB_LIST"
             grep -Fq "recall_models/$f" <<< "$DEBUG_APK_LIST"

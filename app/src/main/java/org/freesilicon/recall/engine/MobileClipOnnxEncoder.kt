@@ -16,12 +16,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Pretrained MobileCLIP-S0 FP16 Vision + INT8 Text encoder backed by ONNX Runtime (`16 KiB`
+ * Pretrained MobileCLIP-S0 FP32 Vision + INT8 Text encoder backed by ONNX Runtime (`16 KiB`
  * aligned, `0` permissions) packaged inside `:models_pack`.
  *
- * Uses FP16 for the reparameterized MobileCLIP-S0 vision backbone (dynamic INT8 severely degrades
- * zero-shot image embeddings) and INT8 for the text tower, enabling accurate zero-shot visual
- * concept search (e.g. "phone", "dog", "car", "blue van") alongside PP-OCRv4 text search.
+ * Uses FP32 for the reparameterized MobileCLIP-S0 vision backbone (dynamic INT8 severely degrades
+ * zero-shot image embeddings and ARM64 CPU EP FP16 can underflow/zero outputs) and INT8 for the
+ * text tower, enabling accurate zero-shot visual concept search (e.g. "phone", "dog", "car",
+ * "blue van") alongside PP-OCRv4 text search.
  * Falls back cleanly to `Int8DualTowerEncoder` on hosts where Android ORT JNI is unavailable.
  */
 class MobileClipOnnxEncoder(
@@ -50,12 +51,13 @@ class MobileClipOnnxEncoder(
             if (initialized) return isMobileClipActive
             try {
                 val tok = ClipBpeTokenizer.load(appContext) ?: return false
-                val visionFile = materializeModelFile(VISION_MODEL_ASSET, "mobileclip_s0_vision_fp16.onnx")
+                val visionFile = materializeModelFile(VISION_MODEL_ASSET, "mobileclip_s0_vision_fp32.onnx")
                     ?: return false
                 val textFile = materializeModelFile(TEXT_MODEL_ASSET, "mobileclip_s0_text_int8.onnx")
                     ?: return false
-                // Remove legacy INT8 vision cache file from earlier installs if present.
+                // Remove legacy INT8/FP16 vision cache files from earlier installs if present.
                 File(visionFile.parentFile, "mobileclip_s0_vision_int8.onnx").delete()
+                File(visionFile.parentFile, "mobileclip_s0_vision_fp16.onnx").delete()
 
                 val ortEnv = OrtEnvironment.getEnvironment()
                 val vSess = createSession(ortEnv, visionFile.absolutePath)
@@ -169,6 +171,12 @@ class MobileClipOnnxEncoder(
             else -> null
         } ?: return null
         if (vec.size != VectorMath.EMBEDDING_DIM) return null
+        var sumSq = 0.0
+        for (v in vec) {
+            if (!v.isFinite()) return null
+            sumSq += v.toDouble() * v.toDouble()
+        }
+        if (sumSq <= 1e-12) return null
         return vec.copyOf()
     }
 
@@ -276,7 +284,7 @@ class MobileClipOnnxEncoder(
 
     companion object {
         private const val TAG = "RecallMobileClip"
-        const val VISION_MODEL_ASSET = "recall_models/mobileclip_s0_vision_fp16.onnx"
+        const val VISION_MODEL_ASSET = "recall_models/mobileclip_s0_vision_fp32.onnx"
         const val TEXT_MODEL_ASSET = "recall_models/mobileclip_s0_text_int8.onnx"
         const val IMAGE_SIZE = 256
         private const val MODE_0600 = 384
