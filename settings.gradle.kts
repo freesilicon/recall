@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "recall"
-include(":app", ":models_pack")
+include(":app", ":models_pack", ":freevision")

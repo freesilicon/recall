@@ -10,23 +10,31 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-SRC_MANIFEST="app/src/main/AndroidManifest.xml"
-if grep -q '<uses-permission' "$SRC_MANIFEST"; then
-  echo "ERROR: $SRC_MANIFEST must contain ZERO <uses-permission> declarations" >&2
-  grep -n '<uses-permission' "$SRC_MANIFEST" >&2
-  exit 1
-fi
-echo "OK source manifest has 0 <uses-permission> tags: $SRC_MANIFEST"
+for SRC_MANIFEST in app/src/main/AndroidManifest.xml freevision/src/main/AndroidManifest.xml; do
+  if [ ! -f "$SRC_MANIFEST" ]; then
+    echo "ERROR: missing source manifest: $SRC_MANIFEST" >&2
+    exit 1
+  fi
+  if grep -q '<uses-permission' "$SRC_MANIFEST"; then
+    echo "ERROR: $SRC_MANIFEST must contain ZERO <uses-permission> declarations" >&2
+    grep -n '<uses-permission' "$SRC_MANIFEST" >&2
+    exit 1
+  fi
+  echo "OK source manifest has 0 <uses-permission> tags: $SRC_MANIFEST"
+done
 
 python3 - <<'PY'
 import re, sys
 from pathlib import Path
 
-merged_manifests = list(Path("app/build/intermediates/merged_manifests").glob("**/AndroidManifest.xml")) + \
-                   list(Path("app/build/intermediates/merged_manifest").glob("**/AndroidManifest.xml"))
+app_merged = list(Path("app/build/intermediates/merged_manifests").glob("**/AndroidManifest.xml")) + \
+             list(Path("app/build/intermediates/merged_manifest").glob("**/AndroidManifest.xml"))
+fv_merged = list(Path("freevision/build/intermediates/merged_manifests").glob("**/AndroidManifest.xml")) + \
+            list(Path("freevision/build/intermediates/merged_manifest").glob("**/AndroidManifest.xml"))
 
+merged_manifests = app_merged + fv_merged
 if not merged_manifests:
-    print("ERROR: no merged AndroidManifest.xml found under app/build/intermediates; run assembleDebug first", file=sys.stderr)
+    print("ERROR: no merged AndroidManifest.xml found under app/build/intermediates or freevision/build/intermediates; run assembleDebug first", file=sys.stderr)
     sys.exit(1)
 
 for mf in sorted(set(merged_manifests)):
