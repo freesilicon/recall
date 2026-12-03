@@ -1,0 +1,9 @@
+build/
+build-cmake/
+.gradle/
+.cxx/
+*.o
+*.a
+*.so
+*.dylib
+.DS_Store

@@ -15,6 +15,31 @@ jobs:
       - name: Run clean-room audit
         run: ./scripts/clean-room-audit.sh
 
+  freevision-native-tests:
+    name: FreeVision Host C11/C++17, ASan/UBSan & CMake Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Make C11 + C++17 tests
+        run: |
+          make -C freevision clean
+          make -C freevision test
+          make -C freevision clean
+      - name: Run ASan + UBSan tests
+        run: |
+          make -C freevision clean
+          make -C freevision test \
+            CFLAGS="-std=c11 -Wall -Wextra -Werror -Wpedantic -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            CXXFLAGS="-std=c++17 -Wall -Wextra -Werror -Wpedantic -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            LDFLAGS="-lm -fsanitize=address,undefined"
+          make -C freevision clean
+      - name: Run host CMake build & CTest
+        run: |
+          cmake -S freevision/src/main/cpp -B freevision/build-cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build freevision/build-cmake
+          ctest --test-dir freevision/build-cmake --output-on-failure
+          rm -rf freevision/build-cmake
+
   android-build-and-verify:
     name: Build, Unit Tests, Zero-Permission & 16 KiB Audit
     runs-on: ubuntu-latest
@@ -50,14 +75,24 @@ jobs:
       - name: Build pinned FreeSched 16 KiB AAR
         run: ./scripts/build-freesched-aar.sh
 
-      - name: Run unit tests, assembleDebug, bundleDebug & bundleRelease (with :models_pack)
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug bundleDebug bundleRelease
+      - name: Run unit tests, assembleDebug, :freevision AARs, bundleDebug & bundleRelease
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug :freevision:assembleDebug :freevision:assembleRelease bundleDebug bundleRelease
 
-      - name: Verify zero platform permissions in merged manifest & APK
+      - name: Verify zero platform permissions in merged manifests & APK
         run: ./scripts/check-zero-permissions.sh app/build/outputs/apk/debug/app-debug.apk
 
-      - name: Verify 16 KiB PT_LOAD 0x4000 & zipalign -P 16 on APK
-        run: ./scripts/check-16k-alignment.sh app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify 16 KiB PT_LOAD 0x4000 & zipalign -P 16 on APK and :freevision AAR
+        run: |
+          set -euo pipefail
+          ./scripts/check-16k-alignment.sh app/build/outputs/apk/debug/app-debug.apk
+          TMP_FV="$(mktemp -d)"
+          trap 'rm -rf "$TMP_FV"' EXIT
+          unzip -j -o freevision/build/outputs/aar/freevision-release.aar 'jni/arm64-v8a/libfreevision.so' -d "$TMP_FV"
+          READELF="$(ls "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-readelf | head -n 1)"
+          for a in $("$READELF" -lW "$TMP_FV/libfreevision.so" | awk '$1=="LOAD" {print $NF}'); do
+            [ "$((a))" -ge 16384 ] || { echo "ERROR: libfreevision.so PT_LOAD $a < 16384" >&2; exit 1; }
+          done
+          echo "OK libfreevision.so PT_LOAD >= 16384"
 
       - name: Verify model packs in debug & release AABs (:models_pack) and debug APK
         run: |
